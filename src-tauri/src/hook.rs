@@ -38,6 +38,8 @@ pub enum Msg {
     Read,
     /// ouvrir la calculatrice (Ctrl+Alt+K)
     Calc,
+    /// ouvrir la fenêtre Réglages / Dictionnaire / Guide (`true` = accueil au premier lancement)
+    Settings(bool),
     /// deux espaces de suite après un mot : « mot␠ » devient « mot. » (comme sur un smartphone)
     DoubleSpace,
 }

@@ -36,9 +36,22 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl + Alt + K", "Ouvrir la Calculatrice parlante"],
 ];
 
+const AUTO_MODES: [number, string][] = [
+  [0, "Désactivée"],
+  [1, "Orthographe seule"],
+  [2, "Orthographe + grammaire"],
+];
+
+const PICTO_MODES: [number, string][] = [
+  [0, "Désactivés"],
+  [1, "Hors-ligne uniquement"],
+  [2, "Hors-ligne + mots rares (Internet)"],
+];
+
 export default function Settings({ welcome }: { welcome: boolean }) {
   const [tab, setTab] = useState<Tab>(welcome ? "guide" : "reglages");
   const [cfg, setCfg] = useState<FullSettings | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [words, setWords] = useState<string[]>([]);
   const [newWord, setNewWord] = useState("");
   const [filter, setFilter] = useState("");
@@ -47,9 +60,17 @@ export default function Settings({ welcome }: { welcome: boolean }) {
   const win = useMemo(() => getCurrentWindow(), []);
 
   useEffect(() => {
-    invoke<FullSettings>("get_full_settings").then(setCfg).catch(() => {});
+    invoke<FullSettings>("get_full_settings")
+      .then((s) => {
+        setCfg(s);
+        setLoadError(null);
+      })
+      .catch((err) => setLoadError(String(err)));
     invoke<string[]>("list_custom_words").then(setWords).catch(() => {});
-    const offFull = listen<FullSettings>("full-settings", (e) => setCfg(e.payload));
+    const offFull = listen<FullSettings>("full-settings", (e) => {
+      setCfg(e.payload);
+      setLoadError(null);
+    });
     const offUpd = listen<UpdateInfo>("update", (e) => {
       setUpdate(e.payload);
       setChecking(false);
@@ -158,23 +179,29 @@ export default function Settings({ welcome }: { welcome: boolean }) {
           </section>
         )}
 
+        {tab === "reglages" && !cfg && (
+          <div className="stack">
+            <section className="card">
+              <p className="empty-list">
+                {loadError ? `Impossible de charger les réglages : ${loadError}` : "Chargement des réglages…"}
+              </p>
+            </section>
+          </div>
+        )}
+
         {tab === "reglages" && cfg && (
           <div className="stack">
             <section className="card">
               <h2>Correction automatique au fil de la frappe</h2>
               <p className="desc">Choisis ce que KaneDys corrige automatiquement dès que tu termines un mot.</p>
               <div className="seg" role="radiogroup" aria-label="Mode de correction automatique">
-                {[
-                  [0, "Désactivée"],
-                  [1, "Orthographe seule"],
-                  [2, "Orthographe + grammaire"],
-                ].map(([val, label]) => (
+                {AUTO_MODES.map(([val, label]) => (
                   <button
                     key={val}
                     role="radio"
                     aria-checked={cfg.auto === val}
                     className={cfg.auto === val ? "on" : ""}
-                    onClick={() => invoke("set_auto_mode", { mode: val }).catch(() => {})}
+                    onClick={() => invoke<FullSettings>("set_auto_mode", { mode: val }).then(setCfg).catch(() => {})}
                   >
                     {label}
                   </button>
@@ -190,17 +217,13 @@ export default function Settings({ welcome }: { welcome: boolean }) {
               <h2>Pictogrammes ARASAAC</h2>
               <p className="desc">Affiche une petite image à côté des mots proposés pour aider à les reconnaître vite.</p>
               <div className="seg" role="radiogroup" aria-label="Mode de pictogrammes">
-                {[
-                  [0, "Désactivés"],
-                  [1, "Hors-ligne uniquement"],
-                  [2, "Hors-ligne + mots rares (Internet)"],
-                ].map(([val, label]) => (
+                {PICTO_MODES.map(([val, label]) => (
                   <button
                     key={val}
                     role="radio"
                     aria-checked={cfg.pictos === val}
                     className={cfg.pictos === val ? "on" : ""}
-                    onClick={() => invoke("set_pictos_mode", { mode: val }).catch(() => {})}
+                    onClick={() => invoke<FullSettings>("set_pictos_mode", { mode: val }).then(setCfg).catch(() => {})}
                   >
                     {label}
                   </button>
@@ -218,7 +241,7 @@ export default function Settings({ welcome }: { welcome: boolean }) {
                 <input
                   type="checkbox"
                   checked={cfg.audio}
-                  onChange={(e) => invoke("set_audio", { on: e.target.checked }).catch(() => {})}
+                  onChange={(e) => invoke<FullSettings>("set_audio", { on: e.target.checked }).then(setCfg).catch(() => {})}
                 />
               </label>
               <label className="toggle-row">
@@ -229,7 +252,7 @@ export default function Settings({ welcome }: { welcome: boolean }) {
                 <input
                   type="checkbox"
                   checked={cfg.double_space}
-                  onChange={(e) => invoke("set_double_space_opt", { on: e.target.checked }).catch(() => {})}
+                  onChange={(e) => invoke<FullSettings>("set_double_space_opt", { on: e.target.checked }).then(setCfg).catch(() => {})}
                 />
               </label>
               <label className="toggle-row">
@@ -240,7 +263,7 @@ export default function Settings({ welcome }: { welcome: boolean }) {
                 <input
                   type="checkbox"
                   checked={cfg.autostart}
-                  onChange={(e) => invoke("set_autostart_opt", { on: e.target.checked }).catch(() => {})}
+                  onChange={(e) => invoke<FullSettings>("set_autostart_opt", { on: e.target.checked }).then(setCfg).catch(() => {})}
                 />
               </label>
               <label className="toggle-row">
@@ -251,7 +274,7 @@ export default function Settings({ welcome }: { welcome: boolean }) {
                 <input
                   type="checkbox"
                   checked={cfg.start_hidden}
-                  onChange={(e) => invoke("set_start_hidden_opt", { on: e.target.checked }).catch(() => {})}
+                  onChange={(e) => invoke<FullSettings>("set_start_hidden_opt", { on: e.target.checked }).then(setCfg).catch(() => {})}
                 />
               </label>
             </section>

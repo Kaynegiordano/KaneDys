@@ -226,8 +226,9 @@ fn get_full_settings() -> FullSettings {
 }
 
 #[tauri::command]
-fn set_audio(app: AppHandle, on: bool) {
+fn set_audio(app: AppHandle, on: bool) -> FullSettings {
     apply_audio(&app, on);
+    full_settings()
 }
 
 fn apply_audio(app: &AppHandle, on: bool) {
@@ -237,38 +238,43 @@ fn apply_audio(app: &AppHandle, on: bool) {
 }
 
 #[tauri::command]
-fn set_auto_mode(app: AppHandle, mode: u8) {
+fn set_auto_mode(app: AppHandle, mode: u8) -> FullSettings {
     custom::set_mode(mode);
     sync_tray();
     emit_settings(&app);
+    full_settings()
 }
 
 #[tauri::command]
-fn set_pictos_mode(app: AppHandle, mode: u8) {
+fn set_pictos_mode(app: AppHandle, mode: u8) -> FullSettings {
     custom::set_pictos(mode);
     sync_tray();
     emit_settings(&app);
+    full_settings()
 }
 
 #[tauri::command]
-fn set_double_space_opt(app: AppHandle, on: bool) {
+fn set_double_space_opt(app: AppHandle, on: bool) -> FullSettings {
     custom::set_double_space(on);
     sync_tray();
     emit_settings(&app);
+    full_settings()
 }
 
 #[tauri::command]
-fn set_start_hidden_opt(app: AppHandle, on: bool) {
+fn set_start_hidden_opt(app: AppHandle, on: bool) -> FullSettings {
     custom::set_start_hidden(on);
     sync_tray();
     emit_settings(&app);
+    full_settings()
 }
 
 #[tauri::command]
-fn set_autostart_opt(app: AppHandle, on: bool) {
+fn set_autostart_opt(app: AppHandle, on: bool) -> FullSettings {
     autostart::set(on);
     sync_tray();
     emit_settings(&app);
+    full_settings()
 }
 
 #[tauri::command]
@@ -289,8 +295,8 @@ fn remove_custom_word(word: String) -> Vec<String> {
 }
 
 #[tauri::command]
-fn open_settings(app: AppHandle) {
-    show_settings(&app, false);
+fn open_settings(tx: State<Tx>) {
+    let _ = tx.0.send(Msg::Settings(false));
 }
 
 #[tauri::command]
@@ -839,6 +845,7 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
             Msg::Toggle => set_visible(!hook::VISIBLE.load(Ordering::Relaxed)),
             Msg::Conj => show_conj(&app, &last_verb(&sentence)),
             Msg::Calc => show_calc(&app),
+            Msg::Settings(welcome) => show_settings(&app, welcome),
             Msg::Read => {
                 let text = grab_text();
                 show_reader(&app, text);
@@ -911,7 +918,7 @@ fn main() {
             set_visible(first_run || !custom::start_hidden());
             if first_run {
                 custom::mark_welcomed();
-                show_settings(app.handle(), true);
+                let _ = tray_tx.send(Msg::Settings(true));
             }
             // « Réduire tout » (Win+D, Win+M) ne doit pas faire disparaître la barre
             let bar = win.clone();
@@ -993,7 +1000,9 @@ fn main() {
                     "toggle" => {
                         let _ = menu_tx.send(Msg::Toggle);
                     }
-                    "settings" => show_settings(app, false),
+                    "settings" => {
+                        let _ = menu_tx.send(Msg::Settings(false));
+                    }
                     "conj" => {
                         let _ = menu_tx.send(Msg::Conj);
                     }
@@ -1060,5 +1069,5 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("erreur au lancement de Scriba");
+        .expect("erreur au lancement de KaneDys");
 }
