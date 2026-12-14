@@ -1,0 +1,27 @@
+{
+  "name": "kanedys",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "index": "node tools/build-index.mjs data/raw/lexique/Lexique383.tsv src-tauri/data/lexique.tsv",
+    "conj": "node tools/build-conj.mjs data/raw/verbiste/verbiste-0.1.49/data src-tauri/data/conj.tsv",
+    "bigrams": "node tools/build-bigrams.mjs data/raw/tatoeba/fra_sentences.tsv src-tauri/data/lexique.tsv src-tauri/data/bigrams.tsv src-tauri/data/phrases-test.txt"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

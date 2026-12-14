@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "KaneDys",
+  "version": "1.0.0",
+  "identifier": "com.kanedys.desktop",
+  "mainBinaryName": "KaneDys",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "KaneDys",
+        "width": 1160,
+        "height": 78,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://static.arasaac.org; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "shortDescription": "Aide à l'écriture et à la lecture en français pour le collège",
+    "longDescription": "Barre flottante d'aide à l'écriture en français pour Windows : prédiction phonétique, correction automatique hors-ligne avec Grammalecte, conjugaison, lecture à voix haute avec syllabes colorées et calculatrice parlante.",
+    "copyright": "KaneDys — Licence GPL-3.0 (voir CREDITS.md)",
+    "resources": [
+      "resources/python",
+      "resources/grammalecte"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "languages": ["French"],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser",
+        "compression": "lzma"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/
+data/raw/
+target-test/
+KaneDys.exe
+version.txt
