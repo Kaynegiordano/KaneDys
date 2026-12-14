@@ -913,6 +913,7 @@ fn fused(w: &str) -> Option<&'static str> {
     Some(match w {
         "parceque" | "parcque" | "parsque" | "parske" | "parcke" => "parce que",
         "sava" | "çava" | "cava" => "ça va",
+        "commeca" | "commeça" => "comme ça",
         "ilya" | "ilia" => "il y a",
         "ilyavait" | "iliavait" => "il y avait",
         "ilfaut" => "il faut",
@@ -922,16 +923,39 @@ fn fused(w: &str) -> Option<&'static str> {
         "toutafait" | "toutàfait" => "tout à fait",
         "toutalheure" => "tout à l'heure",
         "toutdesuite" | "tousuite" | "toutsuite" | "toudsuite" => "tout de suite",
+        "toutlemonde" => "tout le monde",
         "parcontre" => "par contre",
         "apeupres" | "apeuprès" => "à peu près",
         "quandmeme" | "quandmême" | "kanmeme" | "kanmême" => "quand même",
         "dutout" => "du tout",
+        "ducoup" => "du coup",
         "enfaite" => "en fait",
+        "entoutcas" => "en tout cas",
+        "enplus" => "en plus",
+        "enmeme" | "enmême" => "en même",
+        "enmemetemps" | "enmêmetemps" => "en même temps",
+        "dememe" | "demême" => "de même",
+        "aufinal" => "au final",
         "atoutalheure" => "à tout à l'heure",
         "aujourdui" | "aujourdhui" | "ojourdui" | "ojourdhui" => "aujourd'hui",
         "quelquun" | "quelqun" | "kelkun" => "quelqu'un",
         "nimporte" => "n'importe",
         "cestadire" => "c'est-à-dire",
+        "longtemp" | "longtem" => "longtemps",
+        "beaucoups" => "beaucoup",
+        "cestpas" => "c'est pas",
+        "cestbien" => "c'est bien",
+        "cestvrai" => "c'est vrai",
+        "cestcool" => "c'est cool",
+        "jsais" => "je sais",
+        "jpense" => "je pense",
+        "jcrois" => "je crois",
+        "jveux" => "je veux",
+        "jpeux" => "je peux",
+        "jvais" => "je vais",
+        "jvois" => "je vois",
+        "jarrive" => "j'arrive",
+        "jaime" => "j'aime",
         _ => return None,
     })
 }
@@ -985,7 +1009,51 @@ fn split_words(lex: &Lexicon, w: &str) -> Option<String> {
             best = Some((format!("{a} {b}"), n));
         }
     }
-    best.map(|(s, _)| s)
+    if let Some((s, _)) = best {
+        return Some(s);
+    }
+    // préfixe très fréquent collé avec lettre finale muette oubliée (« patrop », « trobien », « danle »)
+    // ou contaminée par la 1re lettre du mot suivant (« pattrop », « pabbien », « paffacile »)
+    const FUZZY_HEADS: &[&str] = &[
+        "pas", "dans", "tout", "tous", "plus", "trop", "très", "sans", "avec", "pour", "bien", "comme", "mais", "chez",
+    ];
+    let mut fuzzy: Option<(String, u32)> = None;
+    for k in 2..=chars.len().saturating_sub(2).min(5) {
+        let a: String = chars[..k].iter().collect();
+        let b: String = chars[k..].iter().collect();
+        let short_ok = matches!(b.as_str(), "le" | "la" | "les" | "un" | "une" | "de" | "du" | "des" | "ça" | "ce" | "en" | "si");
+        let Some(eb) = lex.lookup(&b) else { continue };
+        if !short_ok && (b.chars().count() < 3 || eb.weight() < 4.0) {
+            continue;
+        }
+        let b0 = b.chars().next();
+        for &head in FUZZY_HEADS {
+            let hf = fold(head);
+            let af = fold(&a);
+            if af == hf {
+                continue; // déjà couvert par les passes exactes ci-dessus
+            }
+            // finale muette oubliée : « pa » -> « pas », « tro » -> « trop », « tre » -> « très », « dan » -> « dans »
+            let dropped_silent = hf.len() == af.len() + 1 && hf.starts_with(&af) && hf.ends_with(['s', 't', 'p']);
+            // anticipation clavier de la 1re lettre du mot suivant : « pat » + « trop » -> « pas trop »
+            let anticipated = hf.len() == af.len()
+                && af.len() >= 3
+                && af[..af.len() - 1] == hf[..hf.len() - 1]
+                && af.chars().last() == b0;
+            if !dropped_silent && !anticipated {
+                continue;
+            }
+            if let Some((n, assoc)) = lex.ngrams().pair_words(head, &eb.word) {
+                if (n >= 30 && assoc >= 1.5) || (n >= 200 && assoc >= 0.4) {
+                    if fuzzy.is_some() {
+                        return None;
+                    }
+                    fuzzy = Some((format!("{head} {}", eb.word), n));
+                }
+            }
+        }
+    }
+    fuzzy.map(|(s, _)| s)
 }
 
 /// La proposition a déjà un verbe conjugué avec son sujet avant le mot `i` (« il mange des pâtes | a »).
@@ -1511,6 +1579,16 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 }) {
                     fix(w.clone(), format!("« {lower} » existe, mais c'est un mot rare. Tu voulais écrire « {w} » ?"), "orthographe", false);
                 }
+            } else if let Some(words) = (!capital && !rare)
+                .then(|| split_words(lex, lower))
+                .flatten()
+                .filter(|_| {
+                    // préférer un découpage sûr (« patrop » -> « pas trop », « pattrop » -> « pas trop »)
+                    // quand aucun mot français unique ne se prononce exactement pareil
+                    lex.confident(lower, &h).is_none_or(|c| !same_sound(lower, &c))
+                })
+            {
+                fix(words.clone(), format!("Il manque une espace : « {words} »."), "orthographe", true);
             } else if let Some(sure) = lex.confident(lower, &h).filter(|w| !common_noun(w)).filter(|w| !capital || lower.chars().count() >= 7 || same_sound(lower, w)) {
                 // en tête de proposition, un nom commun remplacerait peut-être un prénom : on attend le mot
                 // suivant pour le corriger tout seul (« mezon de campagne » oui, « paul a faim » non)
@@ -1567,6 +1645,28 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             }
             continue;
         };
+
+        // 1 bis. mot ultra-rare de 3 lettres dans Lexique (artefact de sous-titres comme « tem » = 0.05/M
+        // ou « dan » = 0.28/M) qui masque un mot ultra-fréquent (« dans le tem » -> « temps », « dan le » -> « dans »)
+        if e.weight() < 0.8
+            && lower.chars().count() == 3
+            && !t.text.chars().next().is_some_and(|c| c.is_uppercase())
+            && !custom::knows(lower)
+            && !is_english(lex, toks, i)
+        {
+            let mut h = hint(lex, toks, i);
+            h.next = next.filter(|n| done(n)).and_then(|n| lex.ngrams().id(&n.lower));
+            h.prev_cls = prev.map_or(Cls::Any, |p| classify(lex, p));
+            let done_next = next.filter(|n| done(n));
+            h.next_cls = done_next.map_or(Cls::Any, |n| classify(lex, &n.lower));
+            h.next_vowel = done_next.is_some_and(|n| starts_with_vowel(&n.lower));
+            if let Some(w) = lex.short_typo(lower, &h).filter(|w| {
+                lex.lookup(w).is_some_and(|c| c.weight() >= 6.5) && fold(w).starts_with(&fold(lower))
+            }) {
+                fix(w.clone(), format!("Lettre(s) muette(s) oubliée(s) ? « {w} »."), "orthographe", !pending && (prev.is_some() || next.is_some()));
+                continue;
+            }
+        }
 
         // 2. homophones
         let subj = subject_before(toks, i);
@@ -1630,11 +1730,25 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 fix("à".into(), "Après ce verbe, c'est la préposition « à » (on ne peut pas dire « avait »).".into(), "homophone", true);
                 continue;
             }
-            // « a demain », « a plus tard », « a toi de jouer » : en tête de phrase, sans sujet, c'est « à »
-            "a" if (i == 0 || toks[i - 1].sent != t.sent)
-                && next.is_some_and(|n| n.sent == t.sent && !n.hyph && !lex.lookup(&n.lower).is_some_and(|x| x.is_participle() && !x.has_tag("ADJ") && !x.has_tag("NOM"))) =>
+            // « a demain », « a plus tard », « , a voir », « a toi de jouer » : en tête de phrase ou après virgule, sans sujet, c'est « à »
+            "a" if (i == 0 || toks[i - 1].clause != t.clause)
+                && subj.is_none()
+                && next.is_some_and(|n| n.clause == t.clause && !n.hyph && !lex.lookup(&n.lower).is_some_and(|x| x.is_participle() && !x.has_tag("ADJ") && !x.has_tag("NOM"))) =>
             {
                 fix("à".into(), "Sans sujet devant (on ne peut pas dire « avait »), c'est la préposition « à ».".into(), "homophone", true);
+                continue;
+            }
+            // « rien a voir », « c'est facile a faire », « prêt a partir » : devant un infinitif pur sans sujet personnel, c'est « à »
+            "a" if subj.is_none()
+                && next_entry.is_some_and(|n| n.is_infinitive() && !n.is_participle() && n.top_tag() == "VER")
+                && (noun_subj.is_none() || clause_has_verb(lex, toks, i)) =>
+            {
+                fix("à".into(), "Devant un infinitif (on ne peut pas dire « avait »), c'est la préposition « à ».".into(), "homophone", true);
+                continue;
+            }
+            // « en faite » -> « en fait »
+            "faite" if prev == Some("en") && i > 0 && toks[i - 1].clause == t.clause => {
+                fix("fait".into(), "On écrit « en fait » sans « e ».".into(), "orthographe", true);
                 continue;
             }
             // « j'ai pris mais affaires » : juste après un verbe, devant un nom au pluriel, c'est « mes »
@@ -2368,7 +2482,9 @@ fn liaison<'a>(lex: &Lexicon, prev: Option<&str>, word: &'a str) -> Option<&'a s
     let rest = word.strip_prefix('z').filter(|_| Z.contains(&prev))
         .or_else(|| word.strip_prefix('n').filter(|_| N.contains(&prev)))
         .or_else(|| word.strip_prefix('t').filter(|_| T.contains(&prev)))?;
-    (rest.chars().count() >= 2 && lex.lookup(word).is_none()).then_some(rest)
+    // en français la liaison ne s'entend que devant une voyelle ou un h muet (jamais « est tre » -> « est re »)
+    let vowel_head = starts_with_vowel(rest) || rest.starts_with('h');
+    (vowel_head && rest.chars().count() >= 2 && lex.lookup(word).is_none()).then_some(rest)
 }
 
 /// Le mot accordé (féminin, pluriel) qui existe dans le dictionnaire.

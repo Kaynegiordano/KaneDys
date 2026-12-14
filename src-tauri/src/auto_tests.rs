@@ -370,3 +370,29 @@ fn comme_ca_se_prononce() {
     }
     println!("ECARTS {ko:?}");
 }
+
+#[test]
+fn fautes_courantes_quotidien() {
+    let cas = [
+        ("Salut comment ca va ? j'aime pattrop la sauce", "Salut comment ça va ? j'aime pas trop la sauce"),
+        (
+            "Je regarde youtube, c'est cool ca marche plutot bien, a voir dans le tem si c'est efficace",
+            "Je regarde youtube, c'est cool ça marche plutôt bien, à voir dans le temps si c'est efficace",
+        ),
+        ("j'aime patrop la sauce", "j'aime pas trop la sauce"),
+        ("j'aime pabbien ca", "j'aime pas bien ça"),
+        ("rien a voir", "rien à voir"),
+        ("c'est facile a faire", "c'est facile à faire"),
+        ("c'est tre bien", "c'est très bien"),
+        ("dan le jardin", "dans le jardin"),
+        ("au fon du sac", "au fond du sac"),
+        ("commeca c'est mieux", "comme ça c'est mieux"),
+        ("en faite j'aime bien", "en fait j'aime bien"),
+        ("jpense que oui", "je pense que oui"),
+        ("jsais pas", "je sais pas"),
+    ];
+    for (entree, voulu) in cas {
+        let got = frappe(entree);
+        assert_eq!(got, voulu, "entrée : {entree}");
+    }
+}

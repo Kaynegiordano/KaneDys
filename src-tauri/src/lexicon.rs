@@ -831,29 +831,46 @@ impl Lexicon {
         hint.person.is_some() && hint.pronoun && !hint.participle && !hint.infinitive
     }
 
-    /// Un mot de trois lettres auquel il manque une lettre, quand ce ne peut être qu'un mot très courant
-    /// (« avc » : avec, « dns » : dans, « ele » : elle). Les petits mots sont trop souvent de l'argot ou des
-    /// sigles pour une recherche plus large : seuls les mots les plus fréquents, compatibles avec les voisins.
+    /// Un mot de trois lettres auquel il manque une lettre (« avc » : avec, « dns » : dans, « ele » : elle)
+    /// ou des lettres finales muettes avec un contexte clair (« le tem » : le temps, « dan le » : dans le,
+    /// « c'est tre bien » : très bien, « au fon du sac » : au fond du sac).
     pub fn short_typo(&self, typed: &str, hint: &Hint) -> Option<String> {
         let t = fold(typed);
         if t.chars().count() != 3 || !t.chars().all(|c| c.is_ascii_lowercase()) {
             return None;
         }
         let tb = t.as_bytes();
+        let exact_p = [phonemes(typed, true), phonemes(typed, false)];
         let mut found: Vec<(&Entry, f32)> = Vec::new();
         for (k, idx) in &self.by_ortho {
             let kb = k.as_bytes();
-            if kb.len() != 4 || kb[0] != tb[0] {
+            if kb.len() < 4 || kb.len() > 5 || kb[0] != tb[0] {
                 continue;
             }
             let e = &self.entries[*idx as usize];
-            if e.weight < 6.5 || !Self::compatible(e, hint) {
+            if !Self::compatible(e, hint) {
                 continue;
             }
-            // une lettre en moins (pas la première)
-            let gone = (1..4).any(|i| [&kb[..i], &kb[i + 1..]].concat() == tb);
-            if gone && !found.iter().any(|(f, _)| f.word == e.word) {
-                found.push((e, e.weight + Self::adjust(e, hint) + self.context(*idx, hint, false)));
+            let ctx = self.context(*idx, hint, false);
+            let same_p = exact_p.iter().any(|p| **p == *e.pron);
+            let silent_tail = k.strip_prefix(&t).is_some_and(|rest| {
+                matches!(rest, "s" | "t" | "d" | "p" | "ps" | "ts" | "ds" | "x" | "z" | "g" | "gt")
+            });
+            let matched = if kb.len() == 4 && e.weight >= 6.5 {
+                // une lettre en moins (pas la première)
+                (1..4).any(|i| {
+                    let mut j = 0;
+                    (0..4).all(|pos| pos == i || { let ok = kb[pos] == tb[j]; j += 1; ok })
+                })
+            } else if silent_tail && ((e.weight >= 6.0 && ctx >= 1.2) || (e.weight >= 5.0 && same_p && ctx >= 2.0) || (e.weight >= 7.5 && ctx >= 0.3)) {
+                // lettres finales muettes oubliées (« tem » -> « temps », « dan » -> « dans », « fon » -> « fond »)
+                true
+            } else {
+                false
+            };
+            if matched && !found.iter().any(|(f, _)| f.word == e.word) {
+                let bonus = if same_p { 1.0 } else { 0.0 };
+                found.push((e, e.weight + bonus + Self::adjust(e, hint) + ctx));
             }
         }
         found.sort_by(|a, b| b.1.total_cmp(&a.1));
