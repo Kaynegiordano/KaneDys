@@ -38,7 +38,8 @@ struct Custom {
 /// Une correction annulée d'un retour arrière n'est pas refaite pendant ce temps.
 const FORGET: Duration = Duration::from_secs(600);
 /// En tête du dictionnaire nettoyé (les versions d'avant 1.0.10 apprenaient chaque retour arrière).
-const HEADER: &str = "# Scriba 2 : mots ajoutés (F8, ou refusés deux fois)";
+const HEADER: &str = "# KaneDys : mots ajoutés (F8, ou refusés deux fois)";
+const LEGACY_HEADER: &str = "# Scriba 2 : mots ajoutés (F8, ou refusés deux fois)";
 
 impl Custom {
     fn fresh(&self, key: &str) -> bool {
@@ -67,35 +68,8 @@ fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("KaneDys"))
 }
 
-fn legacy_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Scriba"))
-}
-
-/// Migration transparente depuis un ancien dossier %APPDATA%\Scriba si %APPDATA%\KaneDys est vide.
-fn migrate_from_scriba(d: &PathBuf) {
-    if cfg!(test) {
-        return;
-    }
-    if d.join("settings.txt").exists() || d.join("dictionnaire.txt").exists() {
-        return;
-    }
-    let Some(old) = legacy_dir() else { return };
-    if !old.exists() {
-        return;
-    }
-    let _ = std::fs::create_dir_all(d);
-    for file in ["settings.txt", "dictionnaire.txt"] {
-        let src = old.join(file);
-        let dst = d.join(file);
-        if src.is_file() && !dst.exists() {
-            let _ = std::fs::copy(&src, &dst);
-        }
-    }
-}
-
 pub fn load() {
     let Some(d) = dir() else { return };
-    migrate_from_scriba(&d);
     if let Ok(t) = std::fs::read_to_string(d.join("settings.txt")) {
         for line in t.lines() {
             if let Some(v) = line.strip_prefix("pictos=") {
@@ -283,7 +257,7 @@ pub fn tidy(keep: impl Fn(&str) -> bool) {
     let Some(d) = dir() else { return };
     let path = d.join("dictionnaire.txt");
     let Ok(t) = std::fs::read_to_string(&path) else { return };
-    if t.lines().next().is_some_and(|l| l.trim() == HEADER) {
+    if t.lines().next().is_some_and(|l| matches!(l.trim(), HEADER | LEGACY_HEADER)) {
         return;
     }
     let _ = std::fs::write(d.join("dictionnaire.avant-1.0.10.txt"), &t);

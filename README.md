@@ -23,7 +23,7 @@ Une petite barre flottante suit ce que tu écris **dans n'importe quelle applica
 
 Télécharge l'installeur complet autonome dans la [dernière release GitHub](https://github.com/Kaynegiordano/KaneDys/releases/latest) :
 
-- **`KaneDys_1.0.0_x64-setup.exe`** *(recommandé)* — Installeur Windows en français, sans droits administrateur requis, **100 % autonome** (inclut Python Embeddable + Grammalecte 2.3.0 hors-ligne + raccourcis Bureau / Menu Démarrer + désinstalleur propre).
+- **`KaneDys_1.0.1_x64-setup.exe`** *(recommandé)* — Installeur Windows en français, sans droits administrateur requis, **100 % autonome** (inclut Python Embeddable + Grammalecte 2.3.0 hors-ligne + raccourcis Bureau / Menu Démarrer + désinstalleur propre).
 - **`KaneDys.exe`** — Version portable autonome (exécutable unique ; télécharge Grammalecte au premier lancement si Python est installé sur le PC).
 
 WebView2 est requis (inclus par défaut dans Windows 11, installé automatiquement par le setup sur Windows 10 si absent).
@@ -68,7 +68,7 @@ cd ..
 # 4. Construire l'application et l'installeur Windows autonome (NSIS)
 npx tauri build
 # -> src-tauri/target/release/KaneDys.exe
-# -> src-tauri/target/release/bundle/nsis/KaneDys_1.0.0_x64-setup.exe
+# -> src-tauri/target/release/bundle/nsis/KaneDys_1.0.1_x64-setup.exe
 ```
 
 Pour régénérer les données linguistiques depuis les sources brutes :
