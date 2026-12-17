@@ -283,12 +283,66 @@ html.conj-page #root {
   margin: 8px 0 0;
 }
 
-.tense li {
+.tense li.conj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
   font-size: 15.5px;
   line-height: 1.75;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.tense li.conj-row:hover {
+  background: var(--chip-hover);
+}
+
+.conj-line {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.say-btn {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.tense li.conj-row:hover .say-btn,
+.say-btn:focus-visible {
+  opacity: 1;
+}
+
+.say-btn:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.pill.copied {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.copy-hint {
+  margin-left: auto;
+  align-self: center;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .pron {

@@ -130,6 +130,124 @@ impl Conjugator {
         (q, false)
     }
 
+    /// Formes conjuguées rapides (temps du collège) pour une personne donnée (`1..=6`),
+    /// affichées dans la barre de prédiction quand l'élève tape un verbe après un sujet
+    /// (ex. « nous faire » -> faisons, faisions, ferons, avons fait, fîmes).
+    pub fn quick_forms(
+        &self,
+        verb: &str,
+        person: u8,
+        subjunctive: bool,
+        pronominal: bool,
+        fem: bool,
+        plural: bool,
+    ) -> Vec<(String, String)> {
+        if !(1..=6).contains(&person) || !self.knows(verb) {
+            return Vec::new();
+        }
+        let p = (person - 1) as usize;
+        let who = match person {
+            1 => "je",
+            2 => "tu",
+            3 => "il/elle",
+            4 => "nous",
+            5 => "vous",
+            _ => "ils/elles",
+        };
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut push = |form: String, label: &str| {
+            if !form.is_empty() && !out.iter().any(|(w, _)| *w == form) {
+                out.push((form, format!("{verb} · {label} ({who})")));
+            }
+        };
+        let etre = pronominal || WITH_ETRE.contains(&verb);
+        let aux = if etre { "être" } else { "avoir" };
+        let pp = self.cell(verb, PAR_PAS).unwrap_or_default();
+        let agreed_pp = if !etre || pp.is_empty() {
+            pp.clone()
+        } else {
+            let mut s = pp.clone();
+            if fem {
+                s.push('e');
+            }
+            if plural && !s.ends_with('s') {
+                s.push('s');
+            }
+            s
+        };
+        let pc = self
+            .cell(aux, IND_PRE + p)
+            .filter(|_| !agreed_pp.is_empty())
+            .map(|a| format!("{a} {agreed_pp}"));
+
+        if subjunctive {
+            if let Some(f) = self.cell(verb, SUB_PRE + p) {
+                push(f, "subjonctif");
+            }
+            if let Some(f) = self.cell(verb, IND_PRE + p) {
+                push(f, "présent");
+            }
+            if let Some(f) = self.cell(verb, IND_IMP + p) {
+                push(f, "imparfait");
+            }
+            if let Some(f) = self.cell(verb, IND_FUT + p) {
+                push(f, "futur");
+            }
+            if let Some(f) = pc {
+                push(f, "passé composé");
+            }
+        } else {
+            if let Some(f) = self.cell(verb, IND_PRE + p) {
+                push(f, "présent");
+            }
+            if let Some(f) = self.cell(verb, IND_IMP + p) {
+                push(f, "imparfait");
+            }
+            if let Some(f) = self.cell(verb, IND_FUT + p) {
+                push(f, "futur");
+            }
+            if let Some(f) = pc {
+                push(f, "passé composé");
+            }
+            if let Some(f) = self.cell(verb, IND_PAS + p) {
+                push(f, "passé simple");
+            }
+        }
+        out
+    }
+
+    /// Infinitif correspondant à une conjugaison irrégulière « régularisée » par un élève DYS
+    /// (« faisez » -> faire, « disez » -> dire, « coura » -> courir, « prennu » -> prendre).
+    pub fn regularized_lemma(word: &str) -> Option<&'static str> {
+        Some(match word {
+            "faisent" | "faisez" | "faisont" | "fesont" => "faire",
+            "disez" | "disont" => "dire",
+            "allent" | "allont" => "aller",
+            "avont" | "avent" => "avoir",
+            "êtent" | "etent" | "êtez" | "etez" => "être",
+            "pouvent" | "pouvont" | "pourai" | "pouras" | "poura" | "pourons" | "pourez" | "pouront" => "pouvoir",
+            "voulent" | "voulont" => "vouloir",
+            "verai" | "veras" | "vera" | "verons" | "verez" | "veront" | "voyé" => "voir",
+            "enverai" | "enveras" | "envera" | "enverons" | "enverez" | "enveront" => "envoyer",
+            "buvent" | "boivu" | "buvé" => "boire",
+            "venent" => "venir",
+            "tenent" => "tenir",
+            "prenent" | "prenont" | "prennu" | "prenu" => "prendre",
+            "coura" | "couri" | "courai" | "couras" => "courir",
+            "mouru" | "mourai" | "mouras" | "moura" => "mourir",
+            "ouvri" => "ouvrir",
+            "vainquèrent" | "vainquerent" => "vaincre",
+            "mettu" | "meté" => "mettre",
+            "vendé" => "vendre",
+            "attendé" => "attendre",
+            "descendé" => "descendre",
+            "répondé" => "répondre",
+            "entendé" => "entendre",
+            "perdé" => "perdre",
+            _ => return None,
+        })
+    }
+
     pub fn conjugate(&self, verb: &str, pronominal: bool) -> Option<Table> {
         let v = self.verbs.get(verb)?;
         // les verbes pronominaux se conjuguent toujours avec « être » aux temps composés
@@ -329,5 +447,25 @@ mod tests {
         assert_eq!(pron("asseoir", "Passé composé", "Indicatif")[5], "ils / elles se sont assis(es)");
         assert!(c().conjugate("haïr", true).unwrap().aspirate);
         assert!(!c().conjugate("habiller", true).unwrap().aspirate);
+    }
+
+    #[test]
+    fn formes_rapides_barre() {
+        let q = c().quick_forms("faire", 4, false, false, false, true);
+        let words: Vec<&str> = q.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(words, vec!["faisons", "faisions", "ferons", "avons fait", "fîmes"]);
+
+        let sub = c().quick_forms("faire", 2, true, false, false, false);
+        assert_eq!(sub[0].0, "fasses");
+        assert!(sub[0].1.contains("subjonctif"));
+
+        let elle = c().quick_forms("partir", 3, false, false, true, false);
+        assert!(elle.iter().any(|(w, _)| w == "est partie"));
+
+        let elles = c().quick_forms("aller", 6, false, false, true, true);
+        assert!(elles.iter().any(|(w, _)| w == "sont allées"));
+
+        let prono = c().quick_forms("laver", 6, false, true, false, true);
+        assert!(prono.iter().any(|(w, _)| w == "sont lavés"));
     }
 }

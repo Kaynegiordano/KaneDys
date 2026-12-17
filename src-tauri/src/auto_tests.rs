@@ -497,3 +497,140 @@ fn fautes_dys_cahiers() {
         assert_eq!(tape(juste), juste, "contrôle abîmé : {juste}");
     }
 }
+
+#[test]
+fn conjugaison_et_dys_narratif() {
+    let tape = |phrase: &str| -> String {
+        let mut buf: Vec<char> = Vec::new();
+        for ch in phrase.chars() {
+            if matches!(ch, ' ' | '.' | ',' | '?' | '!' | ';' | ':') {
+                for c in auto_fixes(lex(), &buf, ch, custom::FULL).into_iter().rev() {
+                    buf.splice(c.start..c.end, c.replacement.chars());
+                }
+            }
+            buf.push(ch);
+        }
+        for c in auto_fixes(lex(), &buf, '\n', custom::FULL).into_iter().rev() {
+            buf.splice(c.start..c.end, c.replacement.chars());
+        }
+        buf.into_iter().collect()
+    };
+
+    let cas = [
+        // conjugaison collège : irréguliers régularisés
+        ("ils faisent leurs devoirs.", "ils font leurs devoirs."),
+        ("vous faisez bien.", "vous faites bien."),
+        ("vous disez la vérité.", "vous dites la vérité."),
+        ("ils prenent le bus.", "ils prennent le bus."),
+        ("je verai demain.", "je verrai demain."),
+        ("je pourai venir.", "je pourrai venir."),
+        ("j'ai ouvri la porte.", "j'ai ouvert la porte."),
+        ("il a prennu le train.", "il a pris le train."),
+        ("Yvain tira son épé et coura.", "Yvain tira son épée et courut."),
+        ("Ensemble, ils vainquèrent de nombreu ennemis.", "Ensemble, ils vainquirent de nombreux ennemis."),
+        // subjonctif après déclencheurs du collège
+        ("il faut que tu fais tes devoirs.", "il faut que tu fasses tes devoirs."),
+        ("il faut que je suis prêt.", "il faut que je sois prêt."),
+        ("il faut qu'il va au collège.", "il faut qu'il aille au collège."),
+        ("pour qu'il vient demain.", "pour qu'il vienne demain."),
+        ("bien qu'il est fatigué.", "bien qu'il soit fatigué."),
+        // auxiliaire être obligatoire
+        ("il a tombé dans la cour.", "il est tombé dans la cour."),
+        ("ils ont parti hier.", "ils sont partis hier."),
+        // « les si n'aiment pas les -rait » & conditionnel après si + imparfait
+        ("si j'aurais su je serais venu.", "si j'avais su je serais venu."),
+        ("Si j'avé le choi, je choisiré l'opsion téatre parce que j'adoreré monté sur sène.",
+         "Si j'avais le choix, je choisirais l'option théâtre parce que j'adorerais monter sur scène."),
+        ("Ma mère m'a dit que si je travaillai bien, elle m'achèteré un nouvelle ordinateur.",
+         "Ma mère m'a dit que si je travaillais bien, elle m'achèterait un nouvel ordinateur."),
+        ("S'il pleuvé, nous irion visité le musé ou nous jouerion aux carte.",
+         "S'il pleuvait, nous irions visiter le musée ou nous jouerions aux cartes."),
+        // nous / vous en subordonnée, -ons / -ont croisés, sujets composés & coordonnés
+        ("L'anné prochaine, quand nous seront au collège, tout changeras.",
+         "L'année prochaine, quand nous serons au collège, tout changera."),
+        ("Ensemble, nous marcheront et nous retrouveront nos ancien camarade.",
+         "Ensemble, nous marcherons et nous retrouverons nos anciens camarades."),
+        ("Les professeur nous donnerons surment bocou plus de travail.",
+         "Les professeurs nous donneront sûrement beaucoup plus de travail."),
+        ("Plus tar, nous raconteront ces histoir et ils rirons bocou.",
+         "Plus tard, nous raconterons ces histoires et ils riront beaucoup."),
+        ("Paul et moi mange une pomme.", "Paul et moi mangeons une pomme."),
+        ("mon frère et toi part demain.", "mon frère et toi partez demain."),
+        ("Je vous remercierez de bien vouloir validé ces documents dès que vous les aurait reçu.",
+         "Je vous remercierai de bien vouloir valider ces documents dès que vous les aurez reçus."),
+        // neutralisation [é]/[è] en -é, participes/infinitifs sans auxiliaire
+        ("On avé pri dé sandwiche é dé boutèye d'eau.", "On avait pris des sandwiches et des bouteilles d'eau."),
+        ("J'é éssayé de ratrapé le sac mé il floté tro vite.", "J'ai essayé de rattraper le sac mais il flottait trop vite."),
+        ("Mé chaussur été trempé é j'avé perdu ma casquète préféré.",
+         "Mes chaussures étaient trempées et j'avais perdu ma casquette préférée."),
+        ("C'été une journé fatigante mé je m'en souviendré lontan.",
+         "C'était une journée fatigante mais je m'en souviendrai longtemps."),
+        ("Alor ils se son réuni é ils on juré de ne pas se séparé.",
+         "Alors ils se sont réunis et ils ont juré de ne pas se séparer."),
+        ("il aperçu un lion qui se baté contre un serpan.", "il aperçut un lion qui se battait contre un serpent."),
+        ("Le canoé a comancé a penché é nou some tousse tombé dan l'eau glacé.",
+         "Le canoé a commencé à pencher et nous sommes tous tombés dans l'eau glacée."),
+        ("Toutacou le couran é devenu bocou plus fort.", "Tout à coup le courant est devenu beaucoup plus fort."),
+        // dysorthographie : segmentation, surface, dyspraxie clavier
+        ("au jour dui il pleut.", "aujourd'hui il pleut."),
+        ("j'ai beau coup mangé.", "j'ai beaucoup mangé."),
+        ("par ce que il pleut.", "parce qu'il pleut."),
+        ("pasque c'est vrai.", "parce que c'est vrai."),
+        ("lse enfants jouent.", "les enfants jouent."),
+        ("Hier soir je sui passer voir l'aparteman don je t'avé parlé.",
+         "Hier soir je suis passé voir l'appartement dont je t'avais parlé."),
+        ("il est vrémen grand parapor à mon studio actuelle.",
+         "il est vraiment grand par rapport à mon studio actuel."),
+        ("du cou il fodra que j'achète un frigo si je le pren.",
+         "du coup il faudra que j'achète un frigo si je le prends."),
+        ("Dis moi à quel heure tu fini tes cour comme sa je part plus to.",
+         "Dis moi à quelle heure tu finis tes cours comme ça je pars plus tôt."),
+        ("C'est chien son à ses côtés.", "Ces chiens sont à ses côtés."),
+        ("la montanie est grande.", "la montagne est grande."),
+    ];
+    for (entree, voulu) in cas {
+        let got = tape(entree);
+        assert_eq!(got, voulu, "entrée : {entree}");
+    }
+
+    // contrôles : aucune fausse correction sur des phrases justes
+    for juste in [
+        "je ne sais pas si j'aurais le temps.",
+        "si j'avais le temps je mangerais plus.",
+        "il a sorti le chien ce matin.",
+        "il a fait un beau coup de maître.",
+        "il lance un dé sur la table.",
+        "Tout à coup il a crié.",
+        "en été il fait très chaud.",
+        "l'homme affamé a mangé toute la soupe.",
+        "elle a mal autour du cou.",
+    ] {
+        assert_eq!(tape(juste), juste, "contrôle abîmé : {juste}");
+    }
+}
+
+#[test]
+fn barre_conjugaison_rapide() {
+    let conj = crate::conj::Conjugator::load(include_str!("../data/conj.tsv"));
+    let query = |s: &str| -> Vec<String> {
+        let chars: Vec<char> = s.chars().collect();
+        let word_len = chars.iter().rev().take_while(|c| c.is_alphabetic()).count();
+        let typed: String = chars[chars.len() - word_len..].iter().collect();
+        let toks = crate::grammar::tokenize(lex(), &chars);
+        let idx = toks.len().saturating_sub(1);
+        let h = crate::grammar::hint(lex(), &toks, idx);
+        crate::bar_conjugations(lex(), &conj, &toks, idx, &typed, &h, 5)
+            .into_iter()
+            .map(|x| x.word)
+            .collect()
+    };
+
+    assert_eq!(query("nous faire"), vec!["faisons", "faisions", "ferons", "avons fait", "fîmes"]);
+    assert_eq!(query("ils prendre"), vec!["prennent", "prenaient", "prendront", "ont pris", "prirent"]);
+    assert!(query("elle partir").contains(&"est partie".to_string()));
+    assert_eq!(query("il faut que tu faire")[0], "fasses");
+    assert_eq!(query("ils faisent")[0], "font");
+    // après un modal ou un auxiliaire : pas de tableau de conjugaison (l'infinitif / participe reste attendu)
+    assert!(query("je vais faire").is_empty());
+    assert!(query("j'ai manger").is_empty());
+}

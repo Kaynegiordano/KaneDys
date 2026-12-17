@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { speak } from "./speech";
 import "./conjugation.css";
 
 type Row = { person: number; pronoun: string; aux: string; form: string };
@@ -67,7 +68,19 @@ function formatInfinitive(verb: string, pronominal: boolean, aspirate: boolean):
 
 const MODES = ["Indicatif", "Conditionnel", "Subjonctif", "Impératif"];
 const COMMON_VERBS = ["être", "avoir", "aller", "faire", "pouvoir", "vouloir", "prendre", "finir", "savoir", "voir"];
+const COLLEGE_TENSES = new Set([
+  "Indicatif|Présent",
+  "Indicatif|Imparfait",
+  "Indicatif|Futur simple",
+  "Indicatif|Passé simple",
+  "Indicatif|Passé composé",
+  "Indicatif|Plus-que-parfait",
+  "Conditionnel|Présent",
+  "Subjonctif|Présent",
+  "Impératif|Présent",
+]);
 const FONT_KEY = "kanedys.conj.font";
+const LEVEL_KEY = "kanedys.conj.level";
 
 function loadDysFont(): boolean {
   try {
@@ -75,6 +88,25 @@ function loadDysFont(): boolean {
   } catch {
     return false;
   }
+}
+
+function loadCollegeOnly(): boolean {
+  try {
+    return localStorage.getItem(LEVEL_KEY) !== "all";
+  } catch {
+    return true;
+  }
+}
+
+function cleanFormForCopy(aux: string, form: string): string {
+  const clean = form.replace(/\([^)]*\)/g, "").trim();
+  return `${aux}${clean}`.trim();
+}
+
+function cleanSpeechLine(pronoun: string, aux: string, form: string): string {
+  const pron = pronoun.replace(/\(tu\)|\(nous\)|\(vous\)/g, "").replace(/ \/ .*/, "").trim();
+  const clean = cleanFormForCopy(aux, form);
+  return pron ? (pron.endsWith("'") ? `${pron}${clean}` : `${pron} ${clean}`) : clean;
 }
 
 export default function Conjugation({ initial }: { initial: string }) {
@@ -86,9 +118,12 @@ export default function Conjugation({ initial }: { initial: string }) {
   const [notFound, setNotFound] = useState("");
   const [maximized, setMaximized] = useState(false);
   const [dysFont, setDysFont] = useState(loadDysFont);
+  const [collegeOnly, setCollegeOnly] = useState(loadCollegeOnly);
+  const [copied, setCopied] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const searchSeq = useRef(0);
   const blurTimer = useRef<number | null>(null);
+  const copyTimer = useRef<number | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   const win = useMemo(() => getCurrentWindow(), []);
@@ -134,6 +169,7 @@ export default function Conjugation({ initial }: { initial: string }) {
     window.addEventListener("keydown", esc);
     return () => {
       if (blurTimer.current !== null) clearTimeout(blurTimer.current);
+      if (copyTimer.current !== null) clearTimeout(copyTimer.current);
       off.then((f) => f()).catch(() => {});
       offResize.then((f) => f()).catch(() => {});
       window.removeEventListener("keydown", esc);
@@ -206,6 +242,33 @@ export default function Conjugation({ initial }: { initial: string }) {
       return next;
     });
   };
+
+  const toggleCollegeOnly = () => {
+    setCollegeOnly((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(LEVEL_KEY, next ? "college" : "all");
+      } catch {
+        /* préférence non enregistrée */
+      }
+      return next;
+    });
+  };
+
+  const copyForm = (r: Row) => {
+    const text = cleanFormForCopy(r.aux, r.form);
+    if (!text) return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(text);
+    if (copyTimer.current !== null) clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopied(""), 2000);
+  };
+
+  const visibleTenses = useMemo(() => {
+    if (!table) return [];
+    if (!collegeOnly) return table.tenses;
+    return table.tenses.filter((t) => COLLEGE_TENSES.has(`${t.mode}|${t.name}`));
+  }, [table, collegeOnly]);
 
   return (
     <div className={"conj" + (dysFont ? " font-dys" : "")}>
@@ -310,6 +373,14 @@ export default function Conjugation({ initial }: { initial: string }) {
             <div className="facts">
               <span className="pill">{table.group}</span>
               <button
+                className={"pill toggle" + (collegeOnly ? " on" : "")}
+                aria-pressed={collegeOnly}
+                onClick={toggleCollegeOnly}
+                title="Afficher les temps essentiels du collège ou tous les temps"
+              >
+                {collegeOnly ? "temps du collège" : "tous les temps"}
+              </button>
+              <button
                 className={"pill toggle" + (table.pronominal ? " on" : "")}
                 aria-pressed={table.pronominal}
                 onClick={() => load((table.pronominal ? "" : "se ") + table.verb)}
@@ -330,9 +401,14 @@ export default function Conjugation({ initial }: { initial: string }) {
                   participe présent <b>{table.present_participle}</b>
                 </span>
               )}
+              {copied && (
+                <span className="pill copied" role="status">
+                  Copié : <b>{copied}</b>
+                </span>
+              )}
             </div>
             <div className="mode-jumps">
-              {MODES.filter((mode) => table.tenses.some((t) => t.mode === mode)).map((mode) => (
+              {MODES.filter((mode) => visibleTenses.some((t) => t.mode === mode)).map((mode) => (
                 <button
                   key={mode}
                   className="mode-jump"
@@ -341,11 +417,12 @@ export default function Conjugation({ initial }: { initial: string }) {
                   {mode}
                 </button>
               ))}
+              <span className="copy-hint">Clique sur une forme pour la copier</span>
             </div>
           </section>
 
           {MODES.map((mode) => {
-            const tenses = table.tenses.filter((t) => t.mode === mode);
+            const tenses = visibleTenses.filter((t) => t.mode === mode);
             if (!tenses.length) return null;
             return (
               <section key={mode} id={`mode-${mode}`} className="mode">
@@ -359,15 +436,38 @@ export default function Conjugation({ initial }: { initial: string }) {
                         {t.rows.map((r, i) => {
                           const [stem, end, suffix] = split(r.form, t, r.person);
                           const full = `${r.pronoun}${r.aux}${r.form}`;
+                          const toCopy = cleanFormForCopy(r.aux, r.form);
                           return (
-                            <li key={i} title={full}>
-                              <span className="pron">{r.pronoun}</span>
-                              {r.aux && <span className="aux">{r.aux}</span>}
-                              <span className="form">
-                                {stem}
-                                <em>{end}</em>
-                                {suffix}
+                            <li
+                              key={i}
+                              className="conj-row"
+                              title={`Cliquer pour copier « ${toCopy} »`}
+                              onClick={() => copyForm(r)}
+                            >
+                              <span className="conj-line">
+                                <span className="pron">{r.pronoun}</span>
+                                {r.aux && <span className="aux">{r.aux}</span>}
+                                <span className="form">
+                                  {stem}
+                                  <em>{end}</em>
+                                  {suffix}
+                                </span>
                               </span>
+                              <button
+                                type="button"
+                                className="say-btn"
+                                title={`Écouter « ${full} »`}
+                                aria-label={`Écouter ${full}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  speak(cleanSpeechLine(r.pronoun, r.aux, r.form));
+                                }}
+                              >
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M11 5 6 9H3v6h3l5 4z" />
+                                  <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                                </svg>
+                              </button>
                             </li>
                           );
                         })}

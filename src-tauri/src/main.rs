@@ -503,6 +503,9 @@ fn conj_search(query: String) -> Vec<Choice> {
         return out;
     }
     push(&q, String::new());
+    if let Some(lemma) = Conjugator::regularized_lemma(&q) {
+        push(lemma, format!("forme irrégulière de « {lemma} »"));
+    }
     if let Some(e) = lex.lookup(&q) {
         for (l, _) in &e.verbs {
             push(lex.lemma_name(*l), format!("« {q} » vient de ce verbe"));
@@ -645,6 +648,48 @@ fn retype(erase: usize, text: &str, auto_space: bool) {
     hook::finish_hold();
 }
 
+/// Propositions de conjugaison rapide dans la barre quand l'élève tape un infinitif
+/// ou une forme irrégulière régularisée juste après un sujet (« nous faire » -> faisons, faisions, ferons, avons fait…).
+fn bar_conjugations(
+    lex: &Lexicon,
+    conj: &Conjugator,
+    toks: &[grammar::Token],
+    cur: usize,
+    typed: &str,
+    h: &Hint,
+    max: usize,
+) -> Vec<Suggestion> {
+    if typed.is_empty() || h.participle || h.infinitive || max == 0 {
+        return Vec::new();
+    }
+    let Some((person, pronominal, fem, plural)) = grammar::subject_info(lex, toks, cur) else {
+        return Vec::new();
+    };
+    let lower = typed.to_lowercase();
+    let verb = if let Some(lemma) = Conjugator::regularized_lemma(&lower) {
+        Some(lemma.to_string())
+    } else if conj.knows(&lower)
+        && lex.lookup(&lower).is_some_and(|e| {
+            e.is_infinitive()
+                && !e.has_person(person)
+                && matches!(e.top_tag(), "VER" | "AUX")
+        })
+    {
+        Some(lower)
+    } else {
+        None
+    };
+    let Some(verb) = verb else {
+        return Vec::new();
+    };
+    let subj = grammar::wants_subjunctive(toks, cur);
+    conj.quick_forms(&verb, person, subj, pronominal, fem, plural)
+        .into_iter()
+        .take(max)
+        .map(|(word, info)| Suggestion { word, tag: "verbe", info, picto: None })
+        .collect()
+}
+
 fn worker(app: AppHandle, rx: Receiver<Msg>) {
     let lex = lex();
     custom::tidy(|w| !lex.looks_like_typo(w) || crate::english::is_word(w));
@@ -682,8 +727,14 @@ fn worker(app: AppHandle, rx: Receiver<Msg>) {
         *items = if typed.is_empty() {
             Vec::new()
         } else {
-            let h = grammar::hint(lex, &toks, cur.min(toks.len().saturating_sub(1)));
-            lex.suggest(typed, &h, max)
+            let idx = cur.min(toks.len().saturating_sub(1));
+            let h = grammar::hint(lex, &toks, idx);
+            let quick = bar_conjugations(lex, conjugator(), &toks, idx, typed, &h, max);
+            if !quick.is_empty() {
+                quick
+            } else {
+                lex.suggest(typed, &h, max)
+            }
         };
         for s in items.iter_mut() {
             // pictogramme pour les mots « pleins » (pas pour le, de, il…)

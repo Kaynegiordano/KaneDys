@@ -3,7 +3,7 @@
 //! Règles volontairement simples et expliquées comme en classe de 4e.
 
 use crate::custom;
-use crate::lexicon::{fold, pronoun, Cls, Entry, Form, Hint, Lexicon, CND, FP, FS, FUT, IND, IMPF, MP, MS, PAR, PAS, PLUR, PRE, SING};
+use crate::lexicon::{fold, pronoun, Cls, Entry, Form, Hint, Lexicon, CND, FP, FS, FUT, IND, IMPF, MP, MS, PAR, PAS, PLUR, PRE, SING, SUB};
 
 #[derive(Debug, Clone)]
 pub struct Token {
@@ -35,8 +35,8 @@ pub struct Correction {
 const CLITICS: &[&str] =
     &["ne", "n'", "me", "m'", "te", "t'", "se", "s'", "le", "la", "l'", "les", "lui", "leur", "y", "en", "nous", "vous"];
 const ADVERBS: &[&str] = &[
-    "pas", "bien", "déjà", "jamais", "rien", "tout", "encore", "beaucoup", "trop", "plus", "toujours", "souvent",
-    "vraiment", "aussi", "mal", "enfin", "presque", "peu", "très", "si", "tellement", "assez", "super",
+    "pas", "bien", "déjà", "jamais", "rien", "tout", "tous", "toutes", "encore", "beaucoup", "trop", "plus", "toujours",
+    "souvent", "vraiment", "aussi", "mal", "enfin", "presque", "peu", "très", "si", "tellement", "assez", "super",
 ];
 const PREPS: &[&str] = &["à", "de", "d'", "pour", "sans", "par"];
 const MODALS: &[&str] = &[
@@ -325,7 +325,8 @@ fn subject_gn(lex: &Lexicon, toks: &[Token], j: usize) -> Option<(u8, String)> {
 }
 
 /// Personne du sujet pronom juste avant le mot `i` (en sautant ne, le, lui…).
-/// « il nous parle » -> il ; « les enfants nous parlent » -> inconnu.
+/// « il nous parle » -> il ; « les enfants nous parlent » -> inconnu ;
+/// « quand nous serons », « Ensemble, nous marcherons », « dès que vous les aurez » -> nous / vous.
 fn subject_before(toks: &[Token], i: usize) -> Option<(u8, usize)> {
     let mut found: Option<(u8, usize)> = None;
     let mut j = i;
@@ -338,6 +339,12 @@ fn subject_before(toks: &[Token], i: usize) -> Option<(u8, usize)> {
         // « puis-je poser », « dis-moi » : le pronom après le trait d'union est le sujet du verbe d'avant
         if t.hyph {
             return None;
+        }
+        // « Ensemble, nous marcherons », « quand nous serons » : avant une frontière de proposition, nous/vous est sujet
+        if found.is_some_and(|(_, k)| toks[k].lower == "nous" || toks[k].lower == "vous")
+            && (t.clause != toks[i].clause || CLAUSE_WORDS.contains(&t.lower.as_str()))
+        {
+            return found;
         }
         if let Some(p) = subject_of(&t.lower) {
             // « ça » au milieu de la proposition (« ils ont fait ça ces mecs ») est un complément, pas un sujet
@@ -353,7 +360,7 @@ fn subject_before(toks: &[Token], i: usize) -> Option<(u8, usize)> {
         if CLITICS.contains(&t.lower.as_str()) {
             continue;
         }
-        // « nous / vous » précédé d'un autre mot : complément, sujet inconnu
+        // « nous / vous » précédé d'un autre mot dans la même proposition : complément, sujet inconnu
         return if found.is_some_and(|(_, k)| toks[k].lower == "nous" || toks[k].lower == "vous") {
             None
         } else {
@@ -361,6 +368,264 @@ fn subject_before(toks: &[Token], i: usize) -> Option<(u8, usize)> {
         };
     }
     found
+}
+
+/// Sujet composé : « Paul et moi allons », « mon frère et toi avez », « Paul et Marie jouent ».
+fn compound_subject(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(u8, usize)> {
+    let mut end = i;
+    while end > 0 && toks[end - 1].clause == toks[i].clause && CLITICS.contains(&toks[end - 1].lower.as_str()) {
+        end -= 1;
+    }
+    if end < 3 {
+        return None;
+    }
+    let last = end - 1;
+    let et = last - 1;
+    if toks[et].lower != "et" || toks[et].sent != toks[i].sent || toks[last].clause != toks[i].clause {
+        return None;
+    }
+    let before = et - 1;
+    if toks[before].sent != toks[i].sent {
+        return None;
+    }
+    let left_ok = matches!(toks[before].lower.as_str(), "lui" | "elle" | "eux" | "elles" | "toi" | "moi")
+        || toks[before].text.chars().next().is_some_and(|c| c.is_uppercase())
+        || lex.lookup(&toks[before].lower).is_some_and(|e| e.top_tag() == "NOM");
+    if !left_ok {
+        return None;
+    }
+    match toks[last].lower.as_str() {
+        "moi" => Some((4, last)),
+        "toi" => Some((5, last)),
+        _ => {
+            // « Paul et Marie jouent » : deux prénoms (majuscules) coordonnés
+            let right_name = toks[last].text.chars().next().is_some_and(|c| c.is_uppercase())
+                && toks[before].text.chars().next().is_some_and(|c| c.is_uppercase())
+                && lex.lookup(&toks[last].lower).is_none_or(|e| e.top_tag() == "NOM" && e.verbs.is_empty());
+            right_name.then_some((6, last))
+        }
+    }
+}
+
+/// Verbe coordonné par « et » partageant le sujet de la proposition précédente
+/// (« Les enfants chantent et jouent », « Tu cours et sautes »).
+fn coordinated_verb_subject(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(u8, usize)> {
+    let start = clause_start(toks, i);
+    if start < 2 || toks[start - 1].lower != "et" || toks[start - 1].sent != toks[i].sent {
+        return None;
+    }
+    // entre « et » et `i`, seulement des petits pronoms / adverbes (pas de nouveau sujet)
+    if (start..i).any(|k| !CLITICS.contains(&toks[k].lower.as_str()) && !ADVERBS.contains(&toks[k].lower.as_str())) {
+        return None;
+    }
+    let prev_end = start - 1;
+    let prev_start = clause_start(toks, prev_end.saturating_sub(1));
+    // un verbe conjugué dans la proposition précédente, avec son sujet
+    for v in (prev_start..prev_end).rev() {
+        let Some(ve) = lex.lookup(&toks[v].lower) else { continue };
+        if !ve.is_finite() || !matches!(ve.top_tag(), "VER" | "AUX") {
+            continue;
+        }
+        let name_subj = (v > prev_start
+            && prev_start == v - 1
+            && toks[v - 1].text.chars().next().is_some_and(|c| c.is_uppercase())
+            && lex.lookup(&toks[v - 1].lower).is_none())
+        .then_some((3u8, v - 1));
+        if let Some((p, k)) = subject_before(toks, v)
+            .or_else(|| noun_subject(lex, toks, v))
+            .or_else(|| compound_subject(lex, toks, v))
+            .or(name_subj)
+        {
+            return Some((p, k));
+        }
+    }
+    None
+}
+
+/// Déclencheurs courants du subjonctif au collège (« il faut que », « pour que », « bien que », « avant que »…).
+pub fn wants_subjunctive(toks: &[Token], i: usize) -> bool {
+    let start = clause_start(toks, i);
+    if start < 2 {
+        return false;
+    }
+    let conj = &toks[start - 1];
+    if conj.sent != toks[i].sent || !matches!(conj.lower.as_str(), "que" | "qu'") {
+        return false;
+    }
+    let prev = &toks[start - 2];
+    if prev.sent != toks[i].sent {
+        return false;
+    }
+    let w = prev.lower.as_str();
+    if matches!(
+        w,
+        "faut" | "faudrait" | "faudra" | "fallait"
+            | "pour" | "avant" | "bien" | "afin" | "sans" | "quoique" | "malgré"
+            | "veux" | "veut" | "voulons" | "voulez" | "veulent" | "voudrais" | "voudrait"
+            | "souhaite" | "souhaites" | "souhaitons" | "souhaitez" | "souhaitent"
+            | "préfère" | "préfères" | "exige" | "crains" | "craint" | "regrette" | "doute"
+            | "peur" | "dommage" | "possible" | "impossible" | "important" | "nécessaire" | "essentiel"
+    ) {
+        return true;
+    }
+    // « à condition que », « jusqu'à ce que »
+    if w == "condition" && start >= 3 && toks[start - 3].lower == "à" {
+        return true;
+    }
+    if w == "ce" && start >= 3 && matches!(toks[start - 3].lower.as_str(), "à" | "jusqu'") {
+        return true;
+    }
+    false
+}
+
+/// La phrase contient une hypothèse « si / s' » + imparfait (« Si j'avais le choix… », « S'il pleuvait… ») :
+/// la principale attend alors le conditionnel plutôt que le futur.
+fn has_si_imperfect(lex: &Lexicon, toks: &[Token], i: usize) -> bool {
+    let sent = toks[i].sent;
+    for k in 0..i {
+        if toks[k].sent != sent || !matches!(toks[k].lower.as_str(), "si" | "s'") {
+            continue;
+        }
+        // chercher un verbe à l'imparfait (ou « avé »/« été »/« pleuvé ») dans les 4 mots suivants
+        for tok in toks.iter().take((k + 5).min(i)).skip(k + 1) {
+            if tok.sent != sent {
+                break;
+            }
+            let w = tok.lower.as_str();
+            if matches!(w, "avé" | "été" | "pleuvé") {
+                return true;
+            }
+            if lex.lookup(w).is_some_and(|e| e.forms().any(|(_, f)| f.mode == IND && f.tense == IMPF)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Informations sur le sujet devant le mot `i` (pour la barre de conjugaison rapide) :
+/// `(personne 1..=6, pronominal ?, féminin ?, pluriel ?)`.
+pub fn subject_info(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(u8, bool, bool, bool)> {
+    let pronominal = i > 0
+        && toks[i - 1].clause == toks[i].clause
+        && (matches!(toks[i - 1].lower.as_str(), "me" | "m'" | "te" | "t'" | "se" | "s'")
+            || (i >= 2
+                && matches!(toks[i - 1].lower.as_str(), "nous" | "vous")
+                && toks[i - 2].lower == toks[i - 1].lower));
+    if let Some((p, k)) = subject_before(toks, i) {
+        let w = toks[k].lower.as_str();
+        let fem = matches!(w, "elle" | "elles");
+        let plur = matches!(w, "nous" | "vous" | "ils" | "elles");
+        return Some((p, pronominal, fem, plur));
+    }
+    if let Some((p, _, gn)) = noun_group(lex, toks, i) {
+        let fem = gn & (MS | MP) == 0 && gn & (FS | FP) != 0;
+        let plur = p == 6 || gn & SING == 0;
+        return Some((p, pronominal, fem, plur));
+    }
+    if let Some((p, _)) = noun_subject(lex, toks, i).or_else(|| compound_subject(lex, toks, i)).or_else(|| qui_subject(lex, toks, i)) {
+        return Some((p, pronominal, false, p >= 4));
+    }
+    None
+}
+
+/// Verbes strictement intransitifs qui se conjuguent toujours avec « être » aux temps composés
+/// (jamais « il a tombé », « j'ai allé », « ils ont parti »).
+const STRICT_ETRE_VERBS: &[&str] = &[
+    "tomber", "retomber", "aller", "arriver", "partir", "repartir", "venir", "revenir", "devenir", "parvenir",
+    "survenir", "intervenir", "naître", "mourir", "rester", "décéder",
+];
+
+/// Équivalent du verbe « être » pour une forme conjuguée de « avoir ».
+fn avoir_to_etre(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "ai" => "suis",
+        "as" => "es",
+        "a" => "est",
+        "avons" => "sommes",
+        "avez" => "êtes",
+        "ont" => "sont",
+        "avais" => "étais",
+        "avait" => "était",
+        "avions" => "étions",
+        "aviez" => "étiez",
+        "avaient" => "étaient",
+        "aurai" => "serai",
+        "auras" => "seras",
+        "aura" => "sera",
+        "aurons" => "serons",
+        "aurez" => "serez",
+        "auront" => "seront",
+        "aurais" => "serais",
+        "aurait" => "serait",
+        "aurions" => "serions",
+        "auriez" => "seriez",
+        "auraient" => "seraient",
+        _ => return None,
+    })
+}
+
+/// Conjugaisons irrégulières « régularisées » par un élève DYS (« ils faisent » -> font,
+/// « vous faisez » -> faites, « vous disez » -> dites, « je verai » -> verrai, « il coura » -> courut,
+/// « j'ai ouvri » -> ouvert, « ils vainquèrent » -> vainquirent).
+fn regularized_verb_fix(word: &str, person: Option<u8>, participle: bool) -> Option<(&'static str, &'static str)> {
+    if participle {
+        return Some(match word {
+            "prennu" | "prenu" => ("pris", "Participe passé irrégulier de « prendre » : « pris »."),
+            "ouvri" => ("ouvert", "Participe passé irrégulier de « ouvrir » : « ouvert »."),
+            "couri" => ("couru", "Participe passé de « courir » : « couru »."),
+            "mouru" => ("mort", "Participe passé irrégulier de « mourir » : « mort »."),
+            "écri" => ("écrit", "Participe passé de « écrire » : « écrit »."),
+            "voyé" => ("vu", "Participe passé irrégulier de « voir » : « vu »."),
+            "boivu" | "buvé" => ("bu", "Participe passé de « boire » : « bu »."),
+            "mettu" | "meté" => ("mis", "Participe passé irrégulier de « mettre » : « mis »."),
+            "vendé" => ("vendu", "Participe passé de « vendre » : « vendu »."),
+            "attendé" => ("attendu", "Participe passé de « attendre » : « attendu »."),
+            "descendé" => ("descendu", "Participe passé de « descendre » : « descendu »."),
+            "répondé" => ("répondu", "Participe passé de « répondre » : « répondu »."),
+            "entendé" => ("entendu", "Participe passé de « entendre » : « entendu »."),
+            "perdé" => ("perdu", "Participe passé de « perdre » : « perdu »."),
+            _ => return None,
+        });
+    }
+    let p = person?;
+    Some(match (word, p) {
+        ("faisent" | "faisont" | "fesont", 6) => ("font", "Au présent avec « ils / elles », le verbe faire se conjugue : « font »."),
+        ("faisez", 5) => ("faites", "Au présent avec « vous », le verbe faire se conjugue : « faites »."),
+        ("disez", 5) => ("dites", "Au présent avec « vous », le verbe dire se conjugue : « dites »."),
+        ("disont", 6) => ("disent", "Au présent avec « ils / elles », le verbe dire se conjugue : « disent »."),
+        ("allent" | "allont", 6) => ("vont", "Au présent avec « ils / elles », le verbe aller se conjugue : « vont »."),
+        ("avont" | "avent", 6) => ("ont", "Au présent avec « ils / elles », le verbe avoir se conjugue : « ont »."),
+        ("êtent" | "etent", 6) => ("sont", "Au présent avec « ils / elles », le verbe être se conjugue : « sont »."),
+        ("êtez" | "etez", 5) => ("êtes", "Au présent avec « vous », le verbe être se conjugue : « êtes »."),
+        ("pouvent" | "pouvont", 6) => ("peuvent", "Au présent avec « ils / elles », pouvoir se conjugue : « peuvent »."),
+        ("voulent" | "voulont", 6) => ("veulent", "Au présent avec « ils / elles », vouloir se conjugue : « veulent »."),
+        ("buvent", 6) => ("boivent", "Au présent avec « ils / elles », boire se conjugue : « boivent »."),
+        ("venent", 6) => ("viennent", "Au présent avec « ils / elles », venir prend deux n : « viennent »."),
+        ("tenent", 6) => ("tiennent", "Au présent avec « ils / elles », tenir prend deux n : « tiennent »."),
+        ("prenent" | "prenont", 6) => ("prennent", "Au présent avec « ils / elles », prendre prend deux n : « prennent »."),
+        ("verai", 1) => ("verrai", "Au futur, le verbe voir prend deux r : « verrai »."),
+        ("veras", 2) => ("verras", "Au futur, le verbe voir prend deux r : « verras »."),
+        ("vera", 3) => ("verra", "Au futur, le verbe voir prend deux r : « verra »."),
+        ("verons", 4) => ("verrons", "Au futur, le verbe voir prend deux r : « verrons »."),
+        ("verez", 5) => ("verrez", "Au futur, le verbe voir prend deux r : « verrez »."),
+        ("veront", 6) => ("verront", "Au futur, le verbe voir prend deux r : « verront »."),
+        ("pourai", 1) => ("pourrai", "Au futur, le verbe pouvoir prend deux r : « pourrai »."),
+        ("pouras", 2) => ("pourras", "Au futur, le verbe pouvoir prend deux r : « pourras »."),
+        ("poura", 3) => ("pourra", "Au futur, le verbe pouvoir prend deux r : « pourra »."),
+        ("pourons", 4) => ("pourrons", "Au futur, le verbe pouvoir prend deux r : « pourrons »."),
+        ("pourez", 5) => ("pourrez", "Au futur, le verbe pouvoir prend deux r : « pourrez »."),
+        ("pouront", 6) => ("pourront", "Au futur, le verbe pouvoir prend deux r : « pourront »."),
+        ("enverai", 1) => ("enverrai", "Au futur, le verbe envoyer prend deux r : « enverrai »."),
+        ("enveras", 2) => ("enverras", "Au futur, le verbe envoyer prend deux r : « enverras »."),
+        ("envera", 3) => ("enverra", "Au futur, le verbe envoyer prend deux r : « enverra »."),
+        ("enverons", 4) => ("enverrons", "Au futur, le verbe envoyer prend deux r : « enverrons »."),
+        ("enverez", 5) => ("enverrez", "Au futur, le verbe envoyer prend deux r : « enverrez »."),
+        ("enveront", 6) => ("enverront", "Au futur, le verbe envoyer prend deux r : « enverront »."),
+        ("coura", 3) => ("courut", "Au passé simple, le verbe courir se conjugue : « courut »."),
+        ("vainquèrent" | "vainquerent", 6) => ("vainquirent", "Au passé simple, le verbe vaincre se conjugue : « vainquirent »."),
+        _ => return None,
+    })
 }
 
 fn prev_index(toks: &[Token], i: usize, skip: &[&str]) -> Option<usize> {
@@ -495,8 +760,15 @@ fn det_number(toks: &[Token], i: usize, lex: &Lexicon) -> Option<(u8, usize)> {
 /// Ce que la phrase attend au mot `i` (pour classer les propositions).
 pub fn hint(lex: &Lexicon, toks: &[Token], i: usize) -> Hint {
     let pronoun = subject_before(toks, i);
-    // « les enfants mang… » -> mangent ; « les enfants qui jou… » -> jouent
-    let group = if pronoun.is_none() { noun_subject(lex, toks, i).or_else(|| qui_subject(lex, toks, i)) } else { None };
+    // « les enfants mang… » -> mangent ; « les enfants qui jou… » -> jouent ; « Paul et moi all… » -> allons
+    let group = if pronoun.is_none() {
+        noun_subject(lex, toks, i)
+            .or_else(|| compound_subject(lex, toks, i))
+            .or_else(|| qui_subject(lex, toks, i))
+            .or_else(|| coordinated_verb_subject(lex, toks, i))
+    } else {
+        None
+    };
     // « Paul corrgie le texte », « Scriba corrgie » : un prénom (inconnu, majuscule, en tête de proposition) juste avant
     let name = (pronoun.is_none() && group.is_none() && i > 0)
         .then(|| i - 1)
@@ -529,8 +801,9 @@ pub fn hint(lex: &Lexicon, toks: &[Token], i: usize) -> Hint {
 
 fn match_case(model: &str, word: &str) -> String {
     let mut cs = model.chars();
+    let alpha = model.chars().filter(|c| c.is_alphabetic()).count();
     match cs.next() {
-        Some(f) if f.is_uppercase() && model.chars().count() > 1 && cs.all(|c| !c.is_lowercase()) => word.to_uppercase(),
+        Some(f) if f.is_uppercase() && alpha > 1 && cs.all(|c| !c.is_lowercase()) => word.to_uppercase(),
         Some(f) if f.is_uppercase() => {
             let mut w = word.chars();
             w.next().map(|c| c.to_uppercase().chain(w).collect()).unwrap_or_default()
@@ -822,8 +1095,10 @@ fn missing_apostrophe(lex: &Lexicon, word: &str) -> Option<String> {
         lex.restore_accents(&rest, &Hint::default())
             .filter(|(w, sure)| *sure && lex.lookup(w).is_some_and(|e| e.weight() >= 3.0))?
             .0
+    } else if rest.chars().count() >= 5 && matches!(first, 'l' | 'd') {
+        // « dorthograph », « lopossé », « divère » : un mot mal écrit, qui se prononce comme le mot trouvé
+        lex.confident(&rest, &Hint::default()).filter(|w| same_sound(&rest, w))?
     } else if rest.chars().count() >= 6 {
-        // « dorthograph », « lopossé » : un mot long mal écrit, qui se prononce comme le mot trouvé
         lex.confident(&rest, &Hint::default()).filter(|w| same_sound(&rest, w))?
     } else {
         return None;
@@ -912,9 +1187,12 @@ const C_EST_NEXT: &[&str] = &[
     "un", "une", "le", "la", "les", "l'", "des", "du", "mon", "ma", "ton", "ta", "son", "sa", "notre", "votre", "leur",
     "à", "au", "aux", "pour", "quoi", "qui", "moi", "toi", "lui", "eux", "ça", "comme", "vrai", "faux", "bien", "dur",
 ];
-/// Après « mes », ces mots montrent qu'il fallait « mais » (« mes il est parti »).
+/// Après « mes », ces mots montrent qu'il fallait « mais » (« mes il est parti », « mes le roi »).
 const MAIS_NEXT: &[&str] = &[
-    "je", "j'", "tu", "il", "elle", "on", "ils", "elles", "ça", "c'", "ce", "non", "oui", "pourquoi", "quand", "si",
+    "je", "j'", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles", "ça", "c'", "ce", "non", "oui",
+    "pourquoi", "quand", "si", "s'", "le", "la", "les", "l'", "un", "une", "des", "du", "au", "aux",
+    "mon", "ma", "ton", "ta", "son", "sa", "notre", "votre", "leur", "en", "dans", "avec", "sans", "pour",
+    "moi", "toi", "lui", "eux", "alors", "après", "avant", "comme", "aussi", "tout", "tous", "personne", "rien",
 ];
 /// Devant « foi », ces mots montrent qu'il fallait « fois » (« une fois », « chaque fois »).
 const FOIS_BEFORE: &[&str] = &[
@@ -951,20 +1229,26 @@ const INVARIABLE: &[&str] = &["fois", "gens", "mœurs", "alentours", "environs"]
 /// Mots collés que l'on écrit en plusieurs morceaux.
 fn fused(w: &str) -> Option<&'static str> {
     Some(match w {
-        "parceque" | "parcque" | "parsque" | "parske" | "parcke" => "parce que",
+        "parceque" | "parcque" | "parsque" | "parske" | "parcke" | "pasque" | "paske" => "parce que",
         "sava" | "çava" | "cava" => "ça va",
         "commeca" | "commeça" => "comme ça",
         "ilya" | "ilia" => "il y a",
         "ilyavait" | "iliavait" => "il y avait",
         "ilfaut" => "il faut",
+        "ilniana" | "ilnyena" => "il n'y en a",
         "biensur" | "biensûr" => "bien sûr",
         "tanpis" | "tempis" | "tantpis" => "tant pis",
         "peutetre" | "peutêtre" | "peutètre" | "peutettre" => "peut-être",
         "toutafait" | "toutàfait" => "tout à fait",
+        "toutacou" | "toutàcou" | "toutacoup" | "toutàcoup" => "tout à coup",
         "toutalheure" => "tout à l'heure",
         "toutdesuite" | "tousuite" | "toutsuite" | "toudsuite" => "tout de suite",
-        "toutlemonde" => "tout le monde",
+        "toutlemonde" | "toulemonde" => "tout le monde",
         "parcontre" => "par contre",
+        "parapor" | "paraport" => "par rapport",
+        "meusieu" | "mosieu" | "monsieu" | "msieu" => "monsieur",
+        "oinion" => "oignon",
+        "oinions" => "oignons",
         "apeupres" | "apeuprès" => "à peu près",
         "quandmeme" | "quandmême" | "kanmeme" | "kanmême" => "quand même",
         "dutout" => "du tout",
@@ -1182,7 +1466,7 @@ fn gn_name(need: u8) -> &'static str {
 /// Le déterminant `i` n'a pas le genre du nom qui suit : le bon déterminant, le nom, nom féminin ?
 fn det_for_noun(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(&'static str, String, bool)> {
     let det = toks[i].lower.as_str();
-    if !matches!(det, "le" | "la" | "un" | "une" | "mon" | "ton" | "son" | "ma" | "ta" | "sa" | "ce" | "cet" | "cette") {
+    if !matches!(det, "le" | "la" | "un" | "une" | "mon" | "ton" | "son" | "ma" | "ta" | "sa" | "ce" | "cet" | "cette" | "quel" | "quelle") {
         return None;
     }
     // « il le porte », « je la vois » : ici « le », « la » sont des pronoms
@@ -1246,6 +1530,8 @@ fn det_for_noun(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(&'static str
                 "ce"
             }
         }
+        "quel" if fem => "quelle",
+        "quelle" if masc => "quel",
         _ => return None,
     };
     Some((target, n.lower.clone(), fem))
@@ -1557,6 +1843,128 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 }
             }
         }
+        // « c'est chien son... » -> « ces » (devant un nom nu + verbe au pluriel)
+        if a.lower == "c'" && a.end == b.start && b.lower == "est" && done(b) {
+            if let (Some(n), Some(v)) = (
+                toks.get(i + 1).filter(|x| x.clause == b.clause && done(x)),
+                toks.get(i + 2).filter(|x| x.clause == b.clause && done(x)),
+            ) {
+                if lex.lookup(&n.lower).is_some_and(|e| e.top_tag() == "NOM" && !e.has_tag("ADJ") && e.verbs.is_empty())
+                    && matches!(v.lower.as_str(), "son" | "sont" | "ont" | "étaient" | "vont" | "font")
+                {
+                    let replacement = match_case(&a.text, "ces");
+                    let original: String = chars[a.start..b.end].iter().collect();
+                    if !custom::ignored(&original, &replacement) {
+                        out.push(Correction {
+                            start: a.start,
+                            end: b.end,
+                            original,
+                            replacement,
+                            reason: "Devant un nom au pluriel, c'est le démonstratif « ces ».".into(),
+                            kind: "homophone",
+                            auto: true,
+                        });
+                        moved.extend([i - 1, i]);
+                        continue;
+                    }
+                }
+            }
+        }
+        // « au jour dui » / « au jour d'hui » -> « aujourd'hui »
+        if a.lower == "au" && b.lower == "jour" && b.start == a.end + 1 && chars[a.end] == ' ' {
+            if let Some(c) = toks.get(i + 1).filter(|c| c.sent == b.sent && c.start == b.end + 1 && chars[b.end] == ' ') {
+                let is_dui = c.lower == "dui" && done(c);
+                let is_dhui = c.lower == "d'"
+                    && toks.get(i + 2).is_some_and(|d| d.sent == c.sent && d.start == c.end && d.lower == "hui" && done(d));
+                if is_dui || is_dhui {
+                    let end_idx = if is_dhui { i + 2 } else { i + 1 };
+                    let end_pos = toks[end_idx].end;
+                    let replacement = match_case(&a.text, "aujourd'hui");
+                    let original: String = chars[a.start..end_pos].iter().collect();
+                    if !custom::ignored(&original, &replacement) {
+                        out.push(Correction {
+                            start: a.start,
+                            end: end_pos,
+                            original,
+                            replacement,
+                            reason: "On écrit « aujourd'hui » en un seul mot.".into(),
+                            kind: "orthographe",
+                            auto: true,
+                        });
+                        moved.extend(i - 1..=end_idx);
+                        continue;
+                    }
+                }
+            }
+        }
+        // « par ce que il/elle/on/... » -> « parce que » / « parce qu'il »
+        if a.lower == "par" && b.lower == "ce" && b.start == a.end + 1 && chars[a.end] == ' ' {
+            if let Some(c) = toks.get(i + 1).filter(|c| c.sent == b.sent && c.start == b.end + 1 && chars[b.end] == ' ' && matches!(c.lower.as_str(), "que" | "qu'") && done(c)) {
+                let next_tok = toks.get(i + 2).filter(|d| d.clause == c.clause);
+                let is_elidable = c.lower == "que"
+                    && next_tok.is_some_and(|d| d.start == c.end + 1 && chars[c.end] == ' ' && done(d) && matches!(d.lower.as_str(), "il" | "elle" | "on" | "ils" | "elles" | "un" | "une"));
+                let is_subject = next_tok.is_some_and(|d| {
+                    matches!(d.lower.as_str(), "je" | "j'" | "tu" | "il" | "elle" | "on" | "nous" | "vous" | "ils" | "elles" | "c'" | "ça" | "le" | "la" | "les" | "l'")
+                });
+                if is_elidable {
+                    let d = next_tok.unwrap();
+                    let target = format!("parce qu'{}", d.lower);
+                    let replacement = match_case(&a.text, &target);
+                    let original: String = chars[a.start..d.end].iter().collect();
+                    if !custom::ignored(&original, &replacement) {
+                        out.push(Correction {
+                            start: a.start,
+                            end: d.end,
+                            original,
+                            replacement,
+                            reason: format!("On écrit « {target} »."),
+                            kind: "orthographe",
+                            auto: true,
+                        });
+                        moved.extend([i - 1, i, i + 1, i + 2]);
+                        continue;
+                    }
+                } else if is_subject {
+                    let target = if c.lower == "qu'" { "parce qu'" } else { "parce que" };
+                    let replacement = match_case(&a.text, target);
+                    let original: String = chars[a.start..c.end].iter().collect();
+                    if !custom::ignored(&original, &replacement) {
+                        out.push(Correction {
+                            start: a.start,
+                            end: c.end,
+                            original,
+                            replacement,
+                            reason: "On écrit « parce que » en deux mots.".into(),
+                            kind: "orthographe",
+                            auto: true,
+                        });
+                        moved.extend([i - 1, i, i + 1]);
+                        continue;
+                    }
+                }
+            }
+        }
+        // « parce que il / elle / on / ils / elles » -> « parce qu'il »
+        if a.lower == "parce" && b.lower == "que" && b.start == a.end + 1 && chars[a.end] == ' ' {
+            if let Some(c) = toks.get(i + 1).filter(|c| c.sent == b.sent && c.start == b.end + 1 && chars[b.end] == ' ' && done(c) && matches!(c.lower.as_str(), "il" | "elle" | "on" | "ils" | "elles" | "un" | "une")) {
+                let target = format!("qu'{}", c.lower);
+                let replacement = match_case(&b.text, &target);
+                let original: String = chars[b.start..c.end].iter().collect();
+                if !custom::ignored(&original, &replacement) {
+                    out.push(Correction {
+                        start: b.start,
+                        end: c.end,
+                        original,
+                        replacement,
+                        reason: format!("Devant une voyelle, on élide : « parce {target} »."),
+                        kind: "orthographe",
+                        auto: true,
+                    });
+                    moved.extend([i, i + 1]);
+                    continue;
+                }
+            }
+        }
         if !done(b) {
             continue;
         }
@@ -1588,6 +1996,144 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
         }
         if b.start != a.end + 1 || chars[a.end] != ' ' {
             continue;
+        }
+        // « aujourd hui » -> « aujourd'hui »
+        if a.lower == "aujourd" && b.lower == "hui" {
+            let replacement = match_case(&a.text, "aujourd'hui");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "On écrit « aujourd'hui » en un seul mot.".into(),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « beau coup » -> « beaucoup » (hors « un beau coup », « le beau coup »)
+        if a.lower == "beau"
+            && b.lower == "coup"
+            && !(i >= 2 && toks[i - 2].clause == a.clause && matches!(toks[i - 2].lower.as_str(), "un" | "le" | "ce" | "quel" | "de" | "du"))
+        {
+            let replacement = match_case(&a.text, "beaucoup");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "On écrit « beaucoup » en un seul mot.".into(),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « au tour de / du / des / d' » -> « autour de » (hors « c'est au tour de »)
+        if a.lower == "au"
+            && b.lower == "tour"
+            && toks.get(i + 1).is_some_and(|c| c.clause == b.clause && matches!(c.lower.as_str(), "de" | "du" | "des" | "d'"))
+            && !(i >= 2 && toks[i - 2].clause == a.clause && matches!(toks[i - 2].lower.as_str(), "est" | "était" | "sera" | "serait" | "soit" | "à"))
+        {
+            let replacement = match_case(&a.text, "autour");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "On écrit « autour » en un seul mot.".into(),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « du cou » -> « du coup » (hors contexte anatomique : tour du cou, peau du cou)
+        if a.lower == "du"
+            && b.lower == "cou"
+            && !(i >= 2 && toks[i - 2].clause == a.clause && matches!(toks[i - 2].lower.as_str(), "tour" | "autour" | "peau" | "muscle" | "muscles" | "base" | "haut" | "bas" | "niveau" | "arrière"))
+            && toks.get(i + 1).is_none_or(|c| c.clause != b.clause || !matches!(c.lower.as_str(), "de" | "d'" | "du"))
+        {
+            let replacement = match_case(&a.text, "du coup");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "L'expression « du coup » prend un p muet.".into(),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « plus to » / « plu to » -> « plus tôt » ; « plu tar » / « plus tar » -> « plus tard »
+        if matches!(a.lower.as_str(), "plus" | "plu") && matches!(b.lower.as_str(), "to" | "tar") {
+            let target = if b.lower == "to" { "plus tôt" } else { "plus tard" };
+            let replacement = match_case(&a.text, target);
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: format!("On écrit « {target} »."),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « en ba » -> « en bas »
+        if a.lower == "en" && b.lower == "ba" {
+            let replacement = match_case(&a.text, "en bas");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "On écrit « en bas » avec un s muet.".into(),
+                    kind: "orthographe",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
+        }
+        // « nou some » -> « nous sommes »
+        if a.lower == "nou" && b.lower == "some" {
+            let replacement = match_case(&a.text, "nous sommes");
+            let original: String = chars[a.start..b.end].iter().collect();
+            if !custom::ignored(&original, &replacement) {
+                out.push(Correction {
+                    start: a.start,
+                    end: b.end,
+                    original,
+                    replacement,
+                    reason: "On écrit « nous sommes ».".into(),
+                    kind: "accord",
+                    auto: true,
+                });
+                moved.extend([i - 1, i]);
+                continue;
+            }
         }
         // « lorsque on » -> « lorsqu'on », « lorsque il » -> « lorsqu'il », « puisque on » -> « puisqu'on »
         if matches!(a.lower.as_str(), "lorsque" | "puisque")
@@ -1711,16 +2257,65 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             let common_noun = |w: &str| name_like && lex.lookup(w).is_some_and(|e| e.top_tag() == "NOM");
             if let Some(words) = fused(lower) {
                 fix(words.into(), format!("Ce sont plusieurs mots : « {words} »."), "orthographe", true);
-            } else if let Some((best, sure)) = lex.restore_accents(lower, &h).filter(|(b, sure)| *sure || lex.confident(lower, &h).is_none_or(|c| c == *b)) {
+            } else if let Some((verb, why)) = regularized_verb_fix(lower, h.person, h.participle) {
+                let replacement = match_case(&t.text, verb);
+                if !custom::ignored(&t.text, &replacement) {
+                    out.push(Correction {
+                        start: t.start,
+                        end: t.end,
+                        original: t.text.clone(),
+                        replacement,
+                        reason: why.into(),
+                        kind: "verbe",
+                        auto: true,
+                    });
+                }
+            } else if let Some(cond) = h.person.filter(|&p| matches!(p, 1..=3 | 6) && lower.ends_with("ré") && has_si_imperfect(lex, toks, i)).and_then(|p| {
+                // « Si j'avais le choix, je choisiré / elle m'achèteré » -> conditionnel (-rais / -rait / -raient)
+                let stem = lower.strip_suffix("é")?;
+                let end = match p {
+                    1 | 2 => "ais",
+                    3 => "ait",
+                    _ => "aient",
+                };
+                let cand = format!("{stem}{end}");
+                lex.lookup(&cand).filter(|e| e.forms().any(|(_, f)| f.mode == CND && f.person == p)).map(|e| e.word.clone())
+            }) {
+                fix(cond.clone(), format!("Après une hypothèse avec « si », on met le conditionnel : « {cond} »."), "verbe", true);
+            } else if let Some((best, sure)) = lex
+                .restore_accents(lower, &h)
+                .filter(|(b, sure)| *sure || (!(h.person.is_some() && lower.ends_with('é')) && lex.confident(lower, &h).is_none_or(|c| c == *b)))
+            {
                 fix(best.clone(), format!("Attention aux accents : « {best} »."), "orthographe", sure);
+            } else if let Some(impf) = h.person.filter(|_| lower.ends_with('é') && !h.participle && !h.infinitive).and_then(|p| {
+                // « s'il pleuvé », « qui se baté », « ils voulé » : son [é]/[è] en fin de verbe -> imparfait / présent
+                lex.sound_alikes(lower)
+                    .into_iter()
+                    .find(|e| matches!(e.top_tag(), "VER" | "AUX") && e.has_person(p) && e.weight() >= 2.0)
+                    .map(|e| e.word.clone())
+            }) {
+                fix(impf.clone(), format!("Après le sujet, le verbe est conjugué : « {impf} »."), "verbe", true);
             } else if let Some(fixed) = missing_apostrophe(lex, lower) {
                 fix(fixed.clone(), format!("Il manque une apostrophe : « {fixed} »."), "orthographe", true);
             } else if let Some(word) = liaison(lex, prev, lower).and_then(|w| {
-                // « les zami », « un nami » : le son de liaison écrit en trop devant un vrai mot
-                lex.lookup(w).map(|e| {
-                    let plural = h.number.is_some_and(|n| n & SING == 0) && e.gn & PLUR == 0;
-                    if plural { plural_of(lex, &e.word).unwrap_or_else(|| e.word.clone()) } else { e.word.clone() }
-                })
+                // « les zami », « un nami », « leur zafère » : le son de liaison écrit en trop devant un vrai mot
+                // (pour n/t/s, on n'essaie la correction floue qu'après `confident(lower)` : « un nombe » reste « un nombre »)
+                lex.lookup(w)
+                    .map(|e| {
+                        let plural = (h.number.is_some_and(|n| n & SING == 0) || prev == Some("leur")) && e.gn & PLUR == 0;
+                        if plural { plural_of(lex, &e.word).unwrap_or_else(|| e.word.clone()) } else { e.word.clone() }
+                    })
+                    .or_else(|| {
+                        lower.starts_with('z').then(|| lex.confident(w, &h)).flatten().map(|found| {
+                            if (h.number.is_some_and(|n| n & SING == 0) || prev == Some("leur"))
+                                && lex.lookup(&found).is_some_and(|e| e.top_tag() == "NOM" && e.gn & PLUR == 0)
+                            {
+                                plural_of(lex, &found).unwrap_or(found)
+                            } else {
+                                found
+                            }
+                        })
+                    })
             }) {
                 fix(
                     word.clone(),
@@ -1823,11 +2418,16 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             let done_next = next.filter(|n| done(n));
             h.next_cls = done_next.map_or(Cls::Any, |n| classify(lex, &n.lower));
             h.next_vowel = done_next.is_some_and(|n| starts_with_vowel(&n.lower));
-            if let Some(w) = lex.short_typo(lower, &h).filter(|w| {
-                lex.lookup(w).is_some_and(|c| c.weight() >= 6.5) && fold(w).starts_with(&fold(lower))
-            }) {
-                fix(w.clone(), format!("Lettre(s) muette(s) oubliée(s) ? « {w} »."), "orthographe", !pending && (prev.is_some() || next.is_some()));
-                continue;
+            let verb_homophone = h.person.is_some_and(|p| {
+                lex.homophones(e).iter().any(|x| matches!(x.top_tag(), "VER" | "AUX") && x.has_person(p) && x.weight() >= 2.0)
+            });
+            if !verb_homophone {
+                if let Some(w) = lex.short_typo(lower, &h).filter(|w| {
+                    lex.lookup(w).is_some_and(|c| c.weight() >= 6.5) && fold(w).starts_with(&fold(lower))
+                }) {
+                    fix(w.clone(), format!("Lettre(s) muette(s) oubliée(s) ? « {w} »."), "orthographe", !pending && (prev.is_some() || next.is_some()));
+                    continue;
+                }
             }
         }
 
@@ -2046,6 +2646,105 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 && next_entry.is_some_and(|n| n.top_tag() == "NOM" && n.gn != 0 && n.gn & SING == 0) =>
             {
                 fix("mes".into(), "Devant un nom au pluriel : « mes » (les miens), pas « mais ».".into(), "homophone", true);
+                continue;
+            }
+            // « J'é essayé » -> « J'ai », « le courant é devenu » -> « est », « mon père é mon frère » -> « et »
+            "é" if prev == Some("j'") && i > 0 && toks[i - 1].end == t.start => {
+                fix("ai".into(), "« j'ai » : c'est le verbe avoir à la 1re personne.".into(), "homophone", true);
+                continue;
+            }
+            "é" if ((subj.is_some_and(|(p, _)| p == 3)
+                || noun_subj.is_some_and(|(p, _)| p == 3)
+                || (prev == Some("monde") && i >= 3 && toks[i - 3].lower == "tout" && toks[i - 2].lower == "le"))
+                && next_word_entry.is_some_and(|n| n.is_participle() || n.top_tag() == "ADJ" || n.top_tag() == "PRE"))
+                || (prev.and_then(|p| lex.lookup(p)).is_some_and(|p| p.top_tag() == "NOM" && p.gn & SING != 0)
+                    && next_word_entry.is_some_and(|n| n.is_participle())) =>
+            {
+                fix("est".into(), "On peut dire « était » : c'est le verbe être, « est ».".into(), "homophone", true);
+                continue;
+            }
+            "é" if prev.is_some() && next.is_some() => {
+                fix("et".into(), "La conjonction « et » s'écrit avec un t.".into(), "homophone", true);
+                continue;
+            }
+            // « lé vacances », « lé pistes » -> « les » (hors « un lé de papier »)
+            "lé" if next.is_some_and(|n| n.clause == t.clause)
+                && !prev.is_some_and(|p| matches!(p, "un" | "le" | "ce" | "du" | "mon" | "ton" | "son" | "chaque" | "quel")) =>
+            {
+                fix("les".into(), "L'article pluriel s'écrit « les ».".into(), "orthographe", true);
+                continue;
+            }
+            // « dé oignons », « dé sandwiches » -> « des » (hors « un dé », « le dé »)
+            "dé" if next.is_some_and(|n| n.clause == t.clause && lex.lookup(&n.lower).is_none_or(|x| matches!(x.top_tag(), "NOM" | "ADJ")))
+                && !prev.is_some_and(|p| matches!(p, "un" | "le" | "ce" | "du" | "au" | "mon" | "ton" | "son" | "chaque" | "quel" | "petit" | "gros")) =>
+            {
+                fix("des".into(), "L'article pluriel s'écrit « des ».".into(), "orthographe", true);
+                continue;
+            }
+            // « on avé », « j'avé », « les paysans avé » -> « avait » / « avais » / « avaient »
+            "avé" if subj.or(noun_subj).is_some() => {
+                let (p, _) = subj.or(noun_subj).unwrap();
+                let target = match p {
+                    1 | 2 => "avais",
+                    3 => "avait",
+                    6 => "avaient",
+                    _ => "",
+                };
+                if !target.is_empty() {
+                    let replacement = match_case(&t.text, target);
+                    if !custom::ignored(&t.text, &replacement) {
+                        out.push(Correction {
+                            start: t.start,
+                            end: t.end,
+                            original: t.text.clone(),
+                            replacement,
+                            reason: format!("À l'imparfait du verbe avoir : « {target} »."),
+                            kind: "verbe",
+                            auto: true,
+                        });
+                        continue;
+                    }
+                }
+            }
+            // « toute ses aventures », « toute les filles » -> « toutes »
+            "toute" if next.is_some_and(|n| matches!(n.lower.as_str(), "les" | "mes" | "tes" | "ses" | "ces" | "nos" | "vos" | "leurs")) => {
+                fix("toutes".into(), "Devant un pluriel féminin : « toutes ».".into(), "accord", true);
+                continue;
+            }
+            // « pasque c'est vrai » -> « parce que » (pasque est un mot rare dans Lexique)
+            "pasque" if next.is_some() => {
+                fix("parce que".into(), "On écrit « parce que » en deux mots.".into(), "orthographe", true);
+                continue;
+            }
+            // « nous sommes tousse tombés », « ils sont tousse là » -> « tous »
+            "tousse" if prev.is_some_and(|p| PLURAL_ETRE.contains(&p) || p == "êtes") => {
+                fix("tous".into(), "Ici, c'est le pronom « tous » (sans e).".into(), "homophone", true);
+                continue;
+            }
+            // « l'appartement don je t'avais parlé » -> « dont »
+            "don" if prev.and_then(|p| lex.lookup(p)).is_some_and(|p| p.top_tag() == "NOM")
+                && next.is_some_and(|n| subject_of(&n.lower).is_some()) =>
+            {
+                fix("dont".into(), "Le pronom relatif « dont » prend un t final.".into(), "homophone", true);
+                continue;
+            }
+            // « il a du quitter », « elle a du partir » -> « dû »
+            "du" if aux_before(lex, toks, i).is_some_and(|(a, _)| a == "avoir")
+                && next.is_some_and(|n| {
+                    n.clause == t.clause
+                        && (lex.lookup(&n.lower).is_some_and(|x| x.is_infinitive() || (x.is_participle() && x.lemma().is_some_and(|l| lex.lemma_name(l).ends_with("er"))))
+                            || n.lower.ends_with("é")
+                            || n.lower.ends_with("er"))
+                }) =>
+            {
+                fix("dû".into(), "Participe passé du verbe devoir : « dû » (avec un accent circonflexe).".into(), "homophone", true);
+                continue;
+            }
+            // « comme sa » -> « comme ça »
+            "sa" if prev == Some("comme")
+                && !next_entry.is_some_and(|n| n.top_tag() == "NOM" && n.gn & FS != 0) =>
+            {
+                fix("ça".into(), "On écrit « comme ça » (= comme cela).".into(), "homophone", true);
                 continue;
             }
             "voila" => {
@@ -2316,10 +3015,40 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             continue;
         }
 
+        // 2 ter. mauvais auxiliaire « avoir » devant un verbe strictement conjugué avec « être »
+        // (« il a tombé » -> « il est tombé », « ils ont parti » -> « ils sont partis »)
+        if let Some(etre_form) = avoir_to_etre(lower) {
+            if lemma_is(lex, e, &["avoir"]).is_some() && (subj.is_some() || noun_subj.is_some()) {
+                let next_pp = toks[i + 1..]
+                    .iter()
+                    .take_while(|n| n.clause == t.clause)
+                    .find(|n| !ADVERBS.contains(&n.lower.as_str()))
+                    .and_then(|n| lex.lookup(&n.lower))
+                    .filter(|n| n.is_participle() && !n.is_infinitive());
+                if let Some(pp) = next_pp {
+                    if let Some(vname) = lemma_is(lex, pp, STRICT_ETRE_VERBS) {
+                        let replacement = match_case(&t.text, etre_form);
+                        if !custom::ignored(&t.text, &replacement) {
+                            out.push(Correction {
+                                start: t.start,
+                                end: t.end,
+                                original: t.text.clone(),
+                                replacement,
+                                reason: format!("Le verbe « {vname} » se conjugue avec l'auxiliaire être : « {etre_form} {} ».", pp.word),
+                                kind: "verbe",
+                                auto: true,
+                            });
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
         let verb_first = matches!(e.top_tag(), "VER" | "AUX");
         let lemma = e.lemma().map(|l| lex.lemma_name(l)).unwrap_or("");
 
-        // 3. -er / -é après avoir ou être : « il a mangé », « il est le plus éloigné »
+        // 3. -er / -é après avoir ou être : « il a mangé », « il est le plus éloigné », « il a été arrêté et ramené »
         if verb_first && lemma.ends_with("er") && !e.is_participle() {
             let superlative_etre = (i >= 3
                 && toks[i - 1].clause == t.clause
@@ -2328,7 +3057,13 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                 && matches!(toks[i - 2].lower.as_str(), "le" | "la" | "les")
                 && lex.lookup(&toks[i - 3].lower).is_some_and(|x| x.is_finite() && lemma_is(lex, x, &["être"]).is_some()))
             .then_some(("être", i - 3));
-            if let Some((aux, j)) = aux_before(lex, toks, i).or(superlative_etre) {
+            let coord_aux = (i >= 2
+                && toks[i - 1].sent == t.sent
+                && toks[i - 1].lower == "et"
+                && lex.lookup(&toks[i - 2].lower).is_some_and(|x| x.is_participle()))
+            .then(|| aux_before(lex, toks, i - 2))
+            .flatten();
+            if let Some((aux, j)) = aux_before(lex, toks, i).or(superlative_etre).or(coord_aux) {
                 let subject = subject_before(toks, j).map(|(_, k)| toks[k].lower.as_str()).unwrap_or("");
                 if let Some(p) = participle(lex, lemma, aux, subject).filter(|p| e.is_infinitive() || same_sound(lower, p) || fold(p) == fold(lower)) {
                     let tip = if aux == "avoir" { " Astuce : remplace par « vendu »." } else { "" };
@@ -2352,42 +3087,113 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             }
         }
 
-        // 4. infinitif après « pour », « de », « il va »… : « pour manger »
-        if verb_first && lemma.ends_with("er") && !e.is_infinitive() && aux_before(lex, toks, i).is_none() {
+        // 4. infinitif après « pour », « de », « il va », « vouloir »… : « pour manger », « vouloir valider »
+        if (verb_first || (e.is_participle() && e.has_tag("VER"))) && lemma.ends_with("er") && !e.is_infinitive() && aux_before(lex, toks, i).is_none() {
             if let Some(j) = wants_infinitive(lex, toks, i) {
-                // « à verse », « à pied » : après « à », un nom est possible, on ne fait que proposer
-                let sure = !(e.has_tag("NOM") && PREPS.contains(&toks[j].lower.as_str()))
-                    // la faute d'élève est d'écrire le son « é » autrement (pour mangé, il va mangez) ; « qui aiment ne
-                    // doutent », « lequel de vous gagnera », « allez, mange » sont justes : on ne fait que proposer
-                    && same_sound(lower, lemma)
-                    && !prev.is_some_and(|p| matches!(p, "ne" | "n'"));
-                fix(
-                    lemma.to_string(),
-                    format!("Après « {} », on met l'infinitif : « {lemma} ». Astuce : remplace par « vendre ».", toks[j].text),
-                    "verbe",
-                    sure,
-                );
-                continue;
+                let after_prep = PREPS.contains(&toks[j].lower.as_str());
+                if !after_prep || verb_first || !e.has_tag("NOM") {
+                    // « à verse », « à pied » : après « à », un nom est possible, on ne fait que proposer
+                    let sure = !(e.has_tag("NOM") && after_prep)
+                        // la faute d'élève est d'écrire le son « é » autrement (pour mangé, il va mangez) ; « qui aiment ne
+                        // doutent », « lequel de vous gagnera », « allez, mange » sont justes : on ne fait que proposer
+                        && same_sound(lower, lemma)
+                        && !prev.is_some_and(|p| matches!(p, "ne" | "n'"));
+                    fix(
+                        lemma.to_string(),
+                        format!("Après « {} », on met l'infinitif : « {lemma} ». Astuce : remplace par « vendre ».", toks[j].text),
+                        "verbe",
+                        sure,
+                    );
+                    continue;
+                }
             }
         }
 
-        // 4 bis. juste après le sujet, un infinitif ou un participe : « vous mangé » -> « vous mangez »
-        if let Some((p, k)) = subj {
-            if verb_first
-                && lemma.ends_with("er")
+        // 4 bis. juste après un sujet, un infinitif ou un participe sans auxiliaire :
+        // « c'été » -> c'était, « l'eau été calme » -> était, « vous mangé » -> mangez,
+        // « tu fini » -> finis, « il aperçu » -> aperçut, « la France traversé » -> traversait,
+        // « les poissons qui nagé » -> nageaient, « tous les seigneurs l'applaudir » -> l'applaudirent
+        if lower == "été" && prev == Some("c'") && i > 0 && toks[i - 1].end == t.start {
+            fix("était".into(), "À l'imparfait : « c'était ».".into(), "verbe", true);
+            continue;
+        }
+        let non_finite_subj = subj
+            .or_else(|| noun_subj.filter(|(_, k)| toks[*k].lower != "fois"))
+            .or_else(|| qui_subject(lex, toks, i))
+            .or_else(|| compound_subject(lex, toks, i));
+        if lower == "été"
+            && aux_before(lex, toks, i).is_none()
+            && det_number(toks, i, lex).is_none()
+            && !prev.is_some_and(|p| matches!(p, "en" | "d'" | "de"))
+        {
+            if let Some((p, _)) = non_finite_subj {
+                let target = match p {
+                    1 | 2 => "étais",
+                    3 => "était",
+                    6 => "étaient",
+                    _ => "",
+                };
+                if !target.is_empty() {
+                    let replacement = match_case(&t.text, target);
+                    if !custom::ignored(&t.text, &replacement) {
+                        out.push(Correction {
+                            start: t.start,
+                            end: t.end,
+                            original: t.text.clone(),
+                            replacement,
+                            reason: format!("À l'imparfait du verbe être : « {target} »."),
+                            kind: "verbe",
+                            auto: true,
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Some((p, k)) = non_finite_subj {
+            let has_later_finite = toks[i + 1..]
+                .iter()
+                .take_while(|x| x.clause == t.clause)
+                .any(|x| lex.lookup(&x.lower).is_some_and(|v| matches!(v.top_tag(), "VER" | "AUX") && v.is_finite()));
+            let from_qui = subj.is_none() && qui_subject(lex, toks, i).is_some();
+            let is_pure_verb_or_pp = verb_first || (e.is_participle() && e.has_tag("VER") && !e.has_tag("NOM"));
+            // après un nom (« l'homme affamé a mangé »), un participe employé comme adjectif attend la suite de la phrase
+            let adj_after_noun = subj.is_none() && !from_qui && (e.has_tag("ADJ") || pending);
+            if is_pure_verb_or_pp
                 && !e.is_finite()
                 && (e.is_infinitive() || e.is_participle())
                 && aux_before(lex, toks, i).is_none()
                 && wants_infinitive(lex, toks, i).is_none()
+                && !adj_after_noun
+                && (subj.is_some() || (!has_later_finite && !clause_has_verb(lex, toks, i)))
             {
                 let cands: Vec<&Entry> = lex.homophones(e).into_iter().filter(|h| h.lemma() == e.lemma()).collect();
                 let has = |h: &Entry, tense: u8| h.forms().any(|(_, f)| f.mode == IND && f.tense == tense && f.person == p);
-                let target = cands.iter().find(|h| has(h, PRE)).or_else(|| cands.iter().find(|h| has(h, IMPF)));
+                let target = cands
+                    .iter()
+                    .find(|h| has(h, PRE))
+                    .or_else(|| cands.iter().find(|h| has(h, IMPF)))
+                    .or_else(|| cands.iter().find(|h| has(h, PAS)));
                 if let Some(h) = target {
-                    let who = toks[k].lower.trim_end_matches('\'');
-                    let who = if who == "j" { "je" } else { who };
-                    fix(h.word.clone(), format!("Après « {who} », le verbe est conjugué : « {who} {} ».", h.word), "verbe", true);
-                    continue;
+                    let who = if subj.is_some() {
+                        let w = toks[k].lower.trim_end_matches('\'');
+                        if w == "j" { "je".to_string() } else { w.to_string() }
+                    } else {
+                        group_label(lex, toks, k)
+                    };
+                    let replacement = match_case(&t.text, &h.word);
+                    if !custom::ignored(&t.text, &replacement) {
+                        out.push(Correction {
+                            start: t.start,
+                            end: t.end,
+                            original: t.text.clone(),
+                            replacement,
+                            reason: format!("Après « {who} », le verbe est conjugué : « {who} {} ».", h.word),
+                            kind: "verbe",
+                            auto: true,
+                        });
+                        continue;
+                    }
                 }
             }
         }
@@ -2400,8 +3206,21 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
         let adj_between = e.has_tag("ADJ")
             && prev.and_then(|p| lex.lookup(p)).is_some_and(|p| p.top_tag() == "NOM" && p.gn & e.gn != 0)
             && next_entry.is_some_and(|n| n.has_tag("ADJ") || n.is_participle());
+        // « tout changeras », « tout vont bien » : « tout » en tête de proposition devant un verbe conjugué = sujet 3s
+        let tout_subj = (subj.is_none()
+            && verb_first
+            && e.is_finite()
+            && i > 0
+            && toks[i - 1].clause == t.clause
+            && toks[i - 1].lower == "tout"
+            && clause_start(toks, i - 1) == i - 1)
+        .then_some((3u8, i - 1));
         let group_subj = if subj.is_none() && e.is_finite() && !pronoun_word && !other_word && !adj_between && (verb_first || !e.has_tag("ADJ")) {
-            noun_subj.filter(|(_, k)| toks[*k].lower != "fois").or_else(|| qui_subject(lex, toks, i))
+            tout_subj
+                .or_else(|| noun_subj.filter(|(_, k)| toks[*k].lower != "fois"))
+                .or_else(|| compound_subject(lex, toks, i))
+                .or_else(|| qui_subject(lex, toks, i))
+                .or_else(|| coordinated_verb_subject(lex, toks, i))
         } else {
             None
         };
@@ -2460,15 +3279,120 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
                         None => true,
                         Some((p, k)) => {
                             matches!(toks[k].lower.as_str(), "moi" | "toi" | "lui" | "elle" | "nous" | "vous" | "eux" | "elles")
-                                // « le chat et le chien » : pluriel sûr, même si chaque nom est au singulier
+                                // « le chat et le chien », « Paul et Marie » : pluriel sûr
                                 || (p == 6 && subject_start(lex, toks, clause_start(toks, k)) != clause_start(toks, k))
+                                || compound_subject(lex, toks, i).is_some()
+                                || coordinated_verb_subject(lex, toks, i).is_some()
                                 || lex.lookup(&toks[k].lower).is_some_and(|n| {
                                     if p == 6 { n.gn & PLUR != 0 } else { n.gn & SING != 0 }
                                 })
                         }
                     };
-                    fix(target.to_string(), tip, "accord", sure);
-                    continue;
+                    // si un clitique (nous / vous) précède le verbe avec un sujet nominal différent
+                    // (« les professeurs nous donnerons »), le modèle de bigrammes ne doit pas bloquer l'accord
+                    if group_subj.is_some() && prev.is_some_and(|pr| matches!(pr, "nous" | "vous")) {
+                        let replacement = match_case(&t.text, target);
+                        if !custom::ignored(&t.text, &replacement) && replacement != t.text {
+                            out.push(Correction {
+                                start: t.start,
+                                end: t.end,
+                                original: t.text.clone(),
+                                replacement,
+                                reason: tip,
+                                kind: "accord",
+                                auto: sure,
+                            });
+                            continue;
+                        }
+                    } else {
+                        fix(target.to_string(), tip, "accord", sure);
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 5 bis-sub. subjonctif après « il faut que », « pour que », « bien que », « avant que »…
+        // (« il faut que tu fais » -> fasses, « il faut que je suis » -> sois, « il faut qu'il va » -> aille)
+        if let Some((p, _)) = subj.or(group_subj) {
+            if verb_first
+                && e.is_finite()
+                && e.has_person(p)
+                && !e.forms().any(|(_, f)| f.mode == SUB && f.person == p)
+                && wants_subjunctive(toks, i)
+            {
+                if let Some(sub_target) = e
+                    .verbs
+                    .first()
+                    .and_then(|(l, _)| lex.conj(*l, Form { mode: SUB, tense: PRE, person: p }))
+                    .filter(|&w| w != lower)
+                {
+                    let replacement = match_case(&t.text, sub_target);
+                    if !custom::ignored(&t.text, &replacement) {
+                        out.push(Correction {
+                            start: t.start,
+                            end: t.end,
+                            original: t.text.clone(),
+                            replacement,
+                            reason: format!("Après « que » ici, on utilise le subjonctif : « {sub_target} »."),
+                            kind: "verbe",
+                            auto: true,
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 5 bis-si. « les si n'aiment pas les -rait » + passé simple impossible après « si » :
+        // « si j'aurais » -> « si j'avais », « si tu serais » -> « si tu étais », « si je travaillai » -> « si je travaillais »
+        if let Some((p, k)) = subj.or(group_subj) {
+            let start = clause_start(toks, i);
+            let si_clause = k == start
+                && start > 0
+                && toks[start - 1].sent == t.sent
+                && matches!(toks[start - 1].lower.as_str(), "si" | "s'");
+            // question indirecte (« je ne sais pas si j'aurais le temps ») : le conditionnel y est tout à fait juste
+            // (mais « m'a dit que si je travaillai » est une conditionnelle, jamais une question indirecte)
+            let indirect_q = si_clause
+                && !(start >= 2 && toks[start - 2].lower == "que")
+                && (0..start - 1).rev().take(4).any(|k| {
+                    toks[k].sent == t.sent
+                        && toks[k].lower != "que"
+                        && lex.lookup(&toks[k].lower).is_some_and(|v| {
+                            lemma_is(lex, v, &["savoir", "demander", "voir", "dire", "ignorer", "vérifier"]).is_some()
+                        })
+                });
+            if si_clause && verb_first && e.is_finite() {
+                let is_cnd_only = !indirect_q
+                    && e.forms().any(|(_, f)| f.mode == CND && f.person == p)
+                    && !e.forms().any(|(_, f)| f.mode == IND && f.tense == IMPF && f.person == p);
+                let is_ps_1s_only = p == 1
+                    && lower.ends_with("ai")
+                    && e.forms().any(|(_, f)| f.mode == IND && f.tense == PAS && f.person == 1)
+                    && !e.forms().any(|(_, f)| f.mode == IND && f.tense == IMPF && f.person == 1)
+                    && !e.forms().any(|(_, f)| f.mode == IND && f.tense == PRE && f.person == 1);
+                if is_cnd_only || is_ps_1s_only {
+                    if let Some(impf) = e
+                        .verbs
+                        .first()
+                        .and_then(|(l, _)| lex.conj(*l, Form { mode: IND, tense: IMPF, person: p }))
+                        .filter(|&w| w != lower)
+                    {
+                        let replacement = match_case(&t.text, impf);
+                        if !custom::ignored(&t.text, &replacement) {
+                            out.push(Correction {
+                                start: t.start,
+                                end: t.end,
+                                original: t.text.clone(),
+                                replacement,
+                                reason: format!("Après « si », on met l'imparfait : « {impf} »."),
+                                kind: "verbe",
+                                auto: true,
+                            });
+                            continue;
+                        }
+                    }
                 }
             }
         }
@@ -2765,6 +3689,21 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
             }
         }
 
+        // 8 bis. avec avoir + COD « les » juste avant l'auxiliaire (« vous les aurez reçus », « je les ai vus »)
+        if e.is_participle() && verb_first && e.gn != 0 && e.gn & PLUR == 0 && !matches!(lower, "fait" | "laissé" | "eu" | "été" | "pu" | "dû" | "voulu") {
+            if let Some(("avoir", j)) = aux_before(lex, toks, i) {
+                let les_before = j > 0 && toks[j - 1].clause == t.clause && toks[j - 1].lower == "les";
+                let followed_by_inf = next_entry.is_some_and(|n| n.is_infinitive())
+                    || next.is_some_and(|n| matches!(n.lower.as_str(), "de" | "d'" | "du" | "des"));
+                if les_before && !followed_by_inf {
+                    if let Some(pl) = agree(lex, lower, MP) {
+                        fix(pl.clone(), format!("Le complément « les » est placé avant « avoir » : on accorde au pluriel, « {pl} »."), "accord", true);
+                        continue;
+                    }
+                }
+            }
+        }
+
         // 8. avec avoir, le participe ne s'accorde pas avec le sujet : « elle a mangé »
         if e.is_participle() && verb_first && e.gn != 0 && e.gn & MS == 0 {
             if let Some(("avoir", j)) = aux_before(lex, toks, i) {
@@ -2808,7 +3747,7 @@ fn check_rules(lex: &Lexicon, chars: &[char]) -> Vec<Correction> {
 /// « les zamis » : le son de liaison a été écrit au début du mot. Renvoie le mot sans lui.
 fn liaison<'a>(lex: &Lexicon, prev: Option<&str>, word: &'a str) -> Option<&'a str> {
     const Z: &[&str] = &[
-        "les", "des", "ces", "mes", "tes", "ses", "nos", "vos", "leurs", "aux", "deux", "trois", "six", "dix",
+        "les", "des", "ces", "mes", "tes", "ses", "nos", "vos", "leurs", "leur", "aux", "deux", "trois", "six", "dix",
         "nous", "vous", "ils", "elles", "chez", "très", "quelques", "plusieurs", "mes", "dans", "sans",
     ];
     const N: &[&str] = &["un", "on", "en", "mon", "ton", "son", "aucun", "bien", "rien"];

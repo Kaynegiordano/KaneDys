@@ -878,7 +878,7 @@ impl Lexicon {
         let mut found: Vec<(&Entry, f32)> = Vec::new();
         for (k, idx) in &self.by_ortho {
             let kb = k.as_bytes();
-            if kb.len() < 4 || kb.len() > 5 || kb[0] != tb[0] {
+            if kb.len() < 3 || kb.len() > 5 || (kb.len() > 3 && kb[0] != tb[0]) {
                 continue;
             }
             let e = &self.entries[*idx as usize];
@@ -890,7 +890,11 @@ impl Lexicon {
             let silent_tail = k.strip_prefix(&t).is_some_and(|rest| {
                 matches!(rest, "s" | "t" | "d" | "p" | "ps" | "ts" | "ds" | "x" | "z" | "g" | "gt")
             });
-            let matched = if kb.len() == 4 && e.weight >= 6.5 {
+            let matched = if kb.len() == 3 && e.weight >= 7.5 {
+                // inversion clavier de deux lettres voisines (« lse » -> les, « dse » -> des, « psa » -> pas, « qeu » -> que)
+                (kb[0] == tb[0] && kb[1] == tb[2] && kb[2] == tb[1])
+                    || (kb[0] == tb[1] && kb[1] == tb[0] && kb[2] == tb[2])
+            } else if kb.len() == 4 && e.weight >= 6.5 {
                 // une lettre en moins (pas la première)
                 (1..4).any(|i| {
                     let mut j = 0;
@@ -930,11 +934,11 @@ impl Lexicon {
         }
         self.by_ortho.iter().any(|(k, i)| {
             let e = &self.entries[*i as usize];
-            e.weight >= 4.0
-                && k.len().abs_diff(fb.len()) <= 1
-                && (typo_cost(k.as_bytes(), fb).is_some_and(|c| c <= 0.9 || fb.len() >= 7)
-                    || silent_end(k, &f)
-                    || k.strip_suffix('e') == Some(f.as_str()))
+            k.len().abs_diff(fb.len()) <= 1
+                && ((e.weight >= 4.0
+                    && (typo_cost(k.as_bytes(), fb).is_some_and(|c| c <= 0.9 || fb.len() >= 7)
+                        || k.strip_suffix('e') == Some(f.as_str())))
+                    || (e.weight >= 3.5 && silent_end(k, &f)))
         })
     }
 
@@ -1134,17 +1138,30 @@ impl Lexicon {
         if letters >= 4 {
             let q = folded.as_bytes();
             // règle scolaire m devant m, b, p (« nonbe » -> nombre, « conprendre » -> comprendre, « inpossible » -> impossible)
+            // et graphie phonétique ni -> gn (« montanie » -> montagne, « canpanie » -> campagne, « ganier » -> gagner)
             let mbp = (folded.contains("nb") || folded.contains("np"))
                 .then(|| folded.replace("nb", "mb").replace("np", "mp"));
+            let ni_base = mbp.as_deref().unwrap_or(&folded);
+            let ni_gn = (letters >= 6 && ni_base.contains("ni")).then(|| ni_base.replace("ni", "gn"));
             for (k, idx) in &self.by_ortho {
                 // une faute de lettre compte moins qu'un mot qui se prononce pareil
                 if cands.contains_key(idx) {
                     continue;
                 }
-                let cost = typo_cost(k.as_bytes(), q).or_else(|| {
-                    mbp.as_deref()
-                        .and_then(|m| if k == m { Some(0.4) } else { typo_cost(k.as_bytes(), m.as_bytes()).map(|c| c + 0.15) })
-                });
+                let cost = typo_cost(k.as_bytes(), q)
+                    .or_else(|| {
+                        mbp.as_deref()
+                            .and_then(|m| if k == m { Some(0.4) } else { typo_cost(k.as_bytes(), m.as_bytes()).map(|c| c + 0.15) })
+                    })
+                    .or_else(|| {
+                        ni_gn.as_deref().and_then(|g| {
+                            if k == g {
+                                Some(0.45)
+                            } else {
+                                typo_cost(k.as_bytes(), g.as_bytes()).map(|c| c + 0.2)
+                            }
+                        })
+                    });
                 if let Some(cost) = cost {
                     let e = &self.entries[*idx as usize];
                     if !Self::compatible(e, hint) {
