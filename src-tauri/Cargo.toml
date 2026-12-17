@@ -1,6 +1,6 @@
 [package]
 name = "kanedys"
-version = "1.0.1"
+version = "1.1.0"
 description = "KaneDys — aide à l'écriture et à la lecture en français"
 edition = "2021"
 

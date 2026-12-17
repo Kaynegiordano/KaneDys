@@ -9,10 +9,11 @@ Une petite barre flottante suit ce que tu écris **dans n'importe quelle applica
 ## Fonctionnalités
 
 - **Prédiction phonétique de mots** : on écrit « comme on entend » (`mezon`, `fonetik`, `boku`), KaneDys propose `maison`, `phonétique`, `beaucoup`. Insertion rapide par **F1 à F6** ou d'un clic, avec **pictogrammes ARASAAC** et **lecture audio au survol** en option.
-- **Correction automatique contextuelle** : corrige au fil de la frappe selon le sens de la phrase : accents, accords (`les chat`, `une grand maison`), verbes (`il a manger`, `ils mange`), homophones (`a / à`, `et / est`, `ces / c'est`, `ont / on`…), mots collés (`parceque`), apostrophes oubliées (`quil`). Un appui sur **Retour arrière** juste après annule immédiatement la correction.
+- **Correction automatique contextuelle & conjugaison** : corrige au fil de la frappe selon le sens de la phrase : accents, accords (`les chat`, `une grand maison`), conjugaison collège (présent, imparfait, futur, passé composé, passé simple, conditionnel, subjonctif après `il faut que`, sujets composés, auxiliaire `être`/`avoir`, formes régularisées comme `ils faisent`), homophones (`a / à`, `et / est`, `ces / c'est`, `ont / on`…), mots collés (`parceque`, `toutacou`), apostrophes oubliées (`quil`) et phonétique DYS. Un appui sur **Retour arrière** juste après annule immédiatement la correction.
+- **Aide active à la conjugaison dans la barre** : en tapant un sujet suivi d'un infinitif (`nous faire`, `ils prendre`, `il faut que tu faire`), la barre propose directement les formes conjuguées du collège en `F1`–`F5`.
 - **Grammaire avancée autonome (Grammalecte embarqué)** : l'installeur complet intègre Python Embeddable et Grammalecte 2.3.0 — **aucune installation préalable, fonctionne immédiatement hors-ligne**.
 - **Fenêtre Lecture** (`Ctrl+Alt+R`) : lit à voix haute le texte sélectionné dans n'importe quelle application, avec **syllabes colorées**, police **OpenDyslexic**, espacements réglables, thèmes clair/crème/gris/sombre et **règle de lecture synchronisée** avec la voix.
-- **Fenêtre Conjugaison** (`Ctrl+Alt+C`) : tous les temps simples et composés, formes pronominales, terminaisons mises en couleur, recherche tolérante aux fautes et police **OpenDyslexic**.
+- **Fenêtre Conjugaison** (`Ctrl+Alt+C`) : mode **temps du collège** par défaut (ou **tous les temps** en un clic), formes pronominales, terminaisons mises en couleur, **clic sur une forme pour la copier**, **lecture audio** de chaque conjugaison, recherche tolérante aux fautes et police **OpenDyslexic**.
 - **Calculatrice parlante** (`Ctrl+Alt+K`) : couleurs distinctes pour chiffres et opérateurs, résultat écrit **en toutes lettres** et lu à voix haute, copie en un clic, épinglable au premier plan.
 - **Réglages & Dictionnaire personnel** : interface dédiée accessible depuis la barre et la zone de notification pour ajuster tous les réglages et gérer ses mots personnels (prénoms, vocabulaire de cours…).
 - **Respect total de la vie privée** : rien de ce que tu tapes n'est envoyé sur Internet. Les champs de mots de passe sont automatiquement ignorés.
@@ -23,7 +24,7 @@ Une petite barre flottante suit ce que tu écris **dans n'importe quelle applica
 
 Télécharge l'installeur complet autonome dans la [dernière release GitHub](https://github.com/Kaynegiordano/KaneDys/releases/latest) :
 
-- **`KaneDys_1.0.1_x64-setup.exe`** *(recommandé)* — Installeur Windows en français, sans droits administrateur requis, **100 % autonome** (inclut Python Embeddable + Grammalecte 2.3.0 hors-ligne + raccourcis Bureau / Menu Démarrer + désinstalleur propre).
+- **`KaneDys_1.1.0_x64-setup.exe`** *(recommandé)* — Installeur Windows en français, sans droits administrateur requis, **100 % autonome** (inclut Python Embeddable + Grammalecte 2.3.0 hors-ligne + raccourcis Bureau / Menu Démarrer + désinstalleur propre).
 - **`KaneDys.exe`** — Version portable autonome (exécutable unique ; télécharge Grammalecte au premier lancement si Python est installé sur le PC).
 
 WebView2 est requis (inclus par défaut dans Windows 11, installé automatiquement par le setup sur Windows 10 si absent).
@@ -68,7 +69,7 @@ cd ..
 # 4. Construire l'application et l'installeur Windows autonome (NSIS)
 npx tauri build
 # -> src-tauri/target/release/KaneDys.exe
-# -> src-tauri/target/release/bundle/nsis/KaneDys_1.0.1_x64-setup.exe
+# -> src-tauri/target/release/bundle/nsis/KaneDys_1.1.0_x64-setup.exe
 ```
 
 Pour régénérer les données linguistiques depuis les sources brutes :
