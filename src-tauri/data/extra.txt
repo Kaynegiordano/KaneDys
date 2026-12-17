@@ -272,3 +272,22 @@ builds
 fork
 forks
 popcorn
+# Vocabulaire scolaire (collège, mathématiques et géométrie) absent de Lexique 3
+abscisses
+hectomètre
+numérateurs
+dénominateurs
+parallélogrammes
+isocèles
+commutative
+commutatif
+bissectrice
+bissectrices
+inéquation
+inéquations
+demi-droite
+demi-droites
+alternes-internes
+axiales
+décimaux
+sécantes

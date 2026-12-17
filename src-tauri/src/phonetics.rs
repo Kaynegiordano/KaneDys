@@ -54,6 +54,10 @@ pub fn phonemes(word: &str, final_rules: bool) -> String {
     let has = |i: usize, p: &str| p.chars().enumerate().all(|(j, c)| at(i + j) == Some(c));
     // Une voyelle nasale n'existe que si n/m n'est pas suivi d'une voyelle ou d'un autre n/m.
     let nasal = |k: usize| !at(k).is_some_and(|c| is_vowel(c) || c == 'n' || c == 'm') && !(mute_e && k == n);
+    // Un e muet retiré en fin de mot compte toujours comme voyelle antérieure pour la lettre qui le précède
+    // (« paranthéses » -> z, « france » -> s, « orange » -> Z, « longue » -> g).
+    let front_at = |k: usize| is_front(at(k)) || (mute_e && k == n);
+    let vowel_at = |k: usize| at(k).is_some_and(is_vowel) || (mute_e && k == n);
 
     let mut out = String::with_capacity(n + 2);
     let mut i = 0;
@@ -117,8 +121,11 @@ pub fn phonemes(word: &str, final_rules: bool) -> String {
             Some(("§", 2))
         } else if has(i, "ill") {
             Some(("ij", 3))
-        } else if has(i, "tion") && prev != Some('s') && i > 0 {
+        } else if has(i, "tion") && prev != Some('s') && i > 0 && nasal(i + 4) {
             Some(("sj§", 4))
+        } else if has(i, "ti") && prev != Some('s') && i > 0 && at(i + 2) == Some('o') && at(i + 3) == Some('n') && !nasal(i + 4) {
+            // « additioner », « additionne », « fonctioner », « national » : « on » n'est pas nasal
+            Some(("sj", 2))
         } else if has(i, "ch") {
             Some(("S", 2))
         } else if has(i, "ph") {
@@ -129,13 +136,13 @@ pub fn phonemes(word: &str, final_rules: bool) -> String {
             Some(("t", 2))
         } else if has(i, "qu") {
             Some(("k", 2))
-        } else if has(i, "sc") && is_front(at(i + 2)) {
+        } else if has(i, "sc") && front_at(i + 2) {
             Some(("s", 2))
-        } else if has(i, "gu") && is_front(at(i + 2)) {
+        } else if has(i, "gu") && front_at(i + 2) {
             Some(("g", 2))
         } else if has(i, "ge") && matches!(at(i + 2), Some('a' | 'o' | 'u' | 'â' | 'ô')) {
             Some(("Z", 2))
-        } else if has(i, "cc") && is_front(at(i + 2)) {
+        } else if has(i, "cc") && front_at(i + 2) {
             Some(("ks", 2))
         } else if has(i, "ck") || has(i, "cc") {
             Some(("k", 2))
@@ -170,21 +177,24 @@ pub fn phonemes(word: &str, final_rules: bool) -> String {
             'o' | 'ô' | 'ö' => "o",
             'u' | 'û' | 'ù' | 'ü' => "y",
             'c' => {
-                if is_front(next) { "s" } else { "k" }
+                if front_at(i + 1) { "s" } else { "k" }
             }
             'ç' => "s",
             'g' => {
-                if is_front(next) { "Z" } else { "g" }
+                if front_at(i + 1) { "Z" } else { "g" }
             }
             'h' => "",
             'j' => "Z",
             'q' => "k",
             'r' => "R",
             's' => {
-                if prev.is_some_and(is_vowel) && next.is_some_and(is_vowel) { "z" } else { "s" }
+                if prev.is_some_and(is_vowel) && vowel_at(i + 1) { "z" } else { "s" }
             }
             'x' => "ks",
-            'b' => "b",
+            'b' => {
+                // dévoisement devant s / t / c+e,i (« abscisse », « absent », « observer », « obtenir »)
+                if matches!(next, Some('s' | 't')) || (next == Some('c') && front_at(i + 2)) { "p" } else { "b" }
+            }
             'd' => "d",
             'f' => "f",
             'k' => "k",
@@ -253,5 +263,13 @@ mod tests {
         assert_eq!(k("bonne"), key("bOn"));
         assert_eq!(k("semaine"), key("s°mEn"));
         assert_eq!(k("bon"), key("b§"));
+        assert_eq!(k("paranthéses"), key("paR@tEz"));
+        assert_eq!(k("parantéses"), key("paR@tEz"));
+        assert_eq!(k("additioner"), key("adisjone"));
+        assert_eq!(k("additione"), key("adisjOn"));
+        assert_eq!(k("absise"), key("apsiz"));
+        assert_eq!(k("absisse"), key("apsis"));
+        assert_eq!(k("france"), key("fR@s"));
+        assert_eq!(k("orange"), key("oR@Z"));
     }
 }

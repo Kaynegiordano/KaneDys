@@ -505,8 +505,14 @@ fn typo_cost(a: &[u8], b: &[u8]) -> Option<f32> {
     }
     if la == lb {
         if a[i + 1..] == b[i + 1..] {
-            // une lettre remplacée
-            return if azerty_near(a[i], b[i]) { Some(0.9) } else if i == 0 { None } else { Some(1.5) };
+            // une lettre remplacée (changer la 1re lettre coûte un peu plus : « nombes » -> nombres plutôt que bombes)
+            return if azerty_near(a[i], b[i]) {
+                Some(if i == 0 { 1.15 } else { 0.9 })
+            } else if i == 0 {
+                None
+            } else {
+                Some(1.5)
+            };
         }
         if i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..] {
             return Some(0.8); // deux lettres inversées
@@ -526,6 +532,10 @@ fn typo_cost(a: &[u8], b: &[u8]) -> Option<f32> {
     }
     if i == 0 {
         return None;
+    }
+    // réduction de groupe consonantique : r ou l oublié après b, p, t, d, c, g, f, v (« nombe » -> nombre)
+    if lb < la && matches!(c, b'r' | b'l') && b"bptdcgfv".contains(&long[i - 1]) {
+        return Some(0.85);
     }
     // lettre en trop tapée sur une touche voisine de sa voisine (« plein » -> « pleiin », « mzaison »)
     let near = lb > la && ((i > 0 && azerty_near(long[i - 1], c)) || long.get(i + 1).is_some_and(|&n| azerty_near(n, c)));
@@ -642,11 +652,24 @@ impl Lexicon {
                 continue;
             }
             let idx = entries.len() as u32;
+            // si le singulier existe déjà dans Lexique (ex. « abscisses », « parallélogrammes », « décimaux »),
+            // on marque le mot comme pluriel uniquement et on évite d'écraser le singulier en fréquence
+            let sing = w
+                .strip_suffix("aux")
+                .map(|s| format!("{s}al"))
+                .or_else(|| w.strip_suffix('s').map(str::to_string));
+            let sing_entry = sing
+                .as_deref()
+                .and_then(|s| range(&by_ortho, &fold(s)).iter().map(|(_, i)| &entries[*i as usize]).find(|e| e.word == s));
+            let (weight, gn) = match sing_entry {
+                Some(s) => (s.weight.clamp(0.5, 1.5), PLUR),
+                None => (5.0f32.ln_1p(), SING | PLUR),
+            };
             entries.push(Entry {
                 word: w.clone(),
-                weight: 5.0f32.ln_1p(),
+                weight,
                 tags: "NOM".into(),
-                gn: SING | PLUR,
+                gn,
                 verbs: Vec::new(),
                 label: "nom",
                 info: String::new(),
@@ -756,15 +779,21 @@ impl Lexicon {
             .collect()
     }
 
-    /// Mot tapé sans accents (« peche », « ca ») : le mot accentué que la phrase attend.
+    /// Mot tapé sans accents ou avec un mauvais accent (« peche », « ca », « méme », « piéces ») :
+    /// le mot accentué que la phrase attend.
     /// Le booléen dit si le choix est assez net pour être appliqué sans demander.
     pub fn restore_accents(&self, typed: &str, hint: &Hint) -> Option<(String, bool)> {
+        let accented_char = |c: char| fold(&c.to_string()) != c.to_string();
         let mut scored: Vec<(&Entry, f32)> = self
             .same_letters(typed)
             .into_iter()
             .filter(|e| e.word != typed)
-            // on ajoute des accents, on n'enlève pas ceux qui ont été tapés (« idé » n'est pas « ide »)
-            .filter(|e| e.word.chars().zip(typed.chars()).all(|(w, t)| w == t || fold(&t.to_string()) == t.to_string()))
+            .filter(|e| Self::compatible(e, hint))
+            // on ajoute ou corrige un accent (é/è/ê : « méme » -> même, « piéces » -> pièces),
+            // mais on ne retire pas un accent tapé pour revenir à une lettre nue (« idé » n'est pas « ide »)
+            .filter(|e| e.word.chars().zip(typed.chars()).all(|(w, t)| w == t || !accented_char(t) || accented_char(w)))
+            // après un déterminant (« le méne signe »), un verbe pur (« mène ») n'est pas un nom ni un adjectif
+            .filter(|e| !(hint.number.is_some() && hint.person.is_none() && e.top_tag() == "VER" && !e.has_tag("NOM") && !e.has_tag("ADJ")))
             .map(|e| {
                 let mut s = e.weight + Self::adjust(e, hint);
                 // juste après un sujet (« ça », « il »), un mot qui ne peut pas être un verbe est improbable
@@ -785,13 +814,18 @@ impl Lexicon {
         if Self::verb_expected(hint) && best.0.verbs.is_empty() {
             return None;
         }
-        // après « un », « le »… un nom ou un adjectif (téléphone) bat un verbe (téléphoné) à moins d'écart
+        // après « un », « le »… un nom ou un adjectif (téléphone, repère) bat un verbe (téléphoné, repéré) à moins d'écart
         let noun_wins = hint.number.is_some()
             && matches!(best.0.top_tag(), "NOM" | "ADJ")
             && scored.get(1).is_some_and(|next| matches!(next.0.top_tag(), "VER" | "AUX") || next.0.is_participle());
         let margin = if noun_wins { 1.0 } else { 3.0 };
-        // un mot rare (« mondée ») n'est pas choisi sans demander : on ne le fait pas à la place de l'élève
-        let sure = best.0.weight >= 1.5 && scored.get(1).is_none_or(|next| best.1 - next.1 >= margin);
+        // un mot rare court (« mondée ») n'est pas choisi sans demander ; en revanche un mot long unique
+        // de vocabulaire scolaire (« complementaires », « symetrie », « centiéme », « isocéle ») est sans ambiguïté
+        let unique_long = typed.chars().count() >= 7
+            && scored.len() == 1
+            && best.0.weight >= 0.05
+            && !crate::wordlist::english(&fold(typed));
+        let sure = (best.0.weight >= 1.5 || unique_long) && scored.get(1).is_none_or(|next| best.1 - next.1 >= margin);
         Some((best.0.word.clone(), sure))
     }
 
@@ -1099,19 +1133,32 @@ impl Lexicon {
         let mut typo: HashMap<u32, f32> = HashMap::new();
         if letters >= 4 {
             let q = folded.as_bytes();
+            // règle scolaire m devant m, b, p (« nonbe » -> nombre, « conprendre » -> comprendre, « inpossible » -> impossible)
+            let mbp = (folded.contains("nb") || folded.contains("np"))
+                .then(|| folded.replace("nb", "mb").replace("np", "mp"));
             for (k, idx) in &self.by_ortho {
                 // une faute de lettre compte moins qu'un mot qui se prononce pareil
                 if cands.contains_key(idx) {
                     continue;
                 }
-                if let Some(cost) = typo_cost(k.as_bytes(), q) {
+                let cost = typo_cost(k.as_bytes(), q).or_else(|| {
+                    mbp.as_deref()
+                        .and_then(|m| if k == m { Some(0.4) } else { typo_cost(k.as_bytes(), m.as_bytes()).map(|c| c + 0.15) })
+                });
+                if let Some(cost) = cost {
                     let e = &self.entries[*idx as usize];
                     if !Self::compatible(e, hint) {
                         continue;
                     }
+                    let noun_after_subject = Self::verb_expected(hint) && e.verbs.is_empty();
                     // consonne dédoublée qui se prononce pareil (« pome » / pomme) : aussi sûr qu'un mot de même son
                     let same = cost <= 0.6 && exact.iter().any(|p| key(p) == key(&e.pron));
-                    cands.insert(*idx, e.weight + Self::adjust(e, hint) + self.context(*idx, hint, false) - cost + if same { 2.0 } else { 0.0 });
+                    cands.insert(
+                        *idx,
+                        e.weight + Self::adjust(e, hint) + self.context(*idx, hint, false) - cost
+                            - if noun_after_subject { 2.5 } else { 0.0 }
+                            + if same { 2.0 } else { 0.0 },
+                    );
                     typo.insert(*idx, cost);
                 }
             }
@@ -1150,16 +1197,19 @@ impl Lexicon {
                 return (alt_score + near_params().1 >= best.1).then(|| a.word.clone());
             }
         }
-        // un mot rare (« hugh » pour « hugo ») n'est pas une cible crédible d'une simple faute de frappe
-        if !phonetic.contains(&best.0) && self.entries[best.0 as usize].weight < 1.5 {
+        // un mot court rare (« hugh » pour « hugo », « allier » pour « alliner ») n'est pas une cible crédible
+        // d'une simple faute de frappe ; pour un mot long (8+ lettres : « soustration » -> soustraction,
+        // « graduationt » -> graduation), les mots scolaires sont rares dans les sous-titres mais tout à fait valides
+        let min_typo_weight = if letters >= 8 { 0.01 } else { 1.5 };
+        if !phonetic.contains(&best.0) && self.entries[best.0 as usize].weight < min_typo_weight {
             return None;
         }
-        // un pluriel ou un féminin du même mot (maison / maisons) n'est pas un vrai concurrent
+        // un pluriel, un féminin ou une variante d'accent du même mot (maison / maisons, ferme / fermé) n'est pas un concurrent
         let best_folded = fold(&self.entries[best.0 as usize].word);
-        let rival = ranked
-            .iter()
-            .skip(1)
-            .find(|(i, _)| !one_typo(fold(&self.entries[*i as usize].word).as_bytes(), best_folded.as_bytes()));
+        let rival = ranked.iter().skip(1).find(|(i, _)| {
+            let w = fold(&self.entries[*i as usize].word);
+            w != best_folded && !one_typo(w.as_bytes(), best_folded.as_bytes())
+        });
         // (une faute de frappe très probable vers un mot au moins dix fois plus courant l'emporte : « bein » -> bien)
         let best_cost = typo.get(&best.0).copied().or_else(|| typo_cost(best_folded.as_bytes(), folded.as_bytes()));
         let typo_wins = |r: &(u32, f32)| {

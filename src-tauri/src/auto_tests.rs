@@ -396,3 +396,104 @@ fn fautes_courantes_quotidien() {
         assert_eq!(got, voulu, "entrée : {entree}");
     }
 }
+
+#[test]
+fn fautes_dys_cahiers() {
+    use crate::eval_tests::tape;
+    let cas = [
+        // confusions d'accents (é / è / ê) et mots scolaires longs
+        ("la méme mesure", "la même mesure"),
+        ("on gagne 5 piéces", "on gagne 5 pièces"),
+        ("une piéce", "une pièce"),
+        ("sur le repére", "sur le repère"),
+        ("au centiéme prés", "au centième près"),
+        ("le triangle est isocéle", "le triangle est isocèle"),
+        ("deux droites paralléles", "deux droites parallèles"),
+        ("les régles d'addition", "les règles d'addition"),
+        ("le perimétre du rectangle", "le périmètre du rectangle"),
+        ("nom d'un quadrilatére", "nom d'un quadrilatère"),
+        ("l'hectométre", "l'hectomètre"),
+        ("Deux angles sont complementaires", "Deux angles sont complémentaires"),
+        ("la symetrie centralle", "la symétrie centrale"),
+        // phonétique DYS (e muet + s/c/g, tion non nasal, bs->ps, n devant b/p)
+        ("avec paranthéses", "avec parenthèses"),
+        ("dans les parantéses", "dans les parenthèses"),
+        ("pour additioner deux nombres", "pour additionner deux nombres"),
+        ("on additione les distances", "on additionne les distances"),
+        ("l'absisse du point est 2", "l'abscisse du point est 2"),
+        ("l'axe des absisse", "l'axe des abscisses"),
+        ("une soustration de nombres", "une soustraction de nombres"),
+        ("Trois graduatiom valent 3", "Trois graduations valent 3"),
+        ("une graduationt vaut 7", "une graduation vaut 7"),
+        ("un nombe positif", "un nombre positif"),
+        ("de nonbre relatif", "de nombre relatif"),
+        ("les deux nombres nont pas le méne signe", "les deux nombres n'ont pas le même signe"),
+        ("construire le parolélogramme", "construire le parallélogramme"),
+        ("donque les deux sont opposés", "donc les deux sont opposés"),
+        // apostrophes (manquante, parasite) et élisions
+        ("c'est lopposé de 5", "c'est l'opposé de 5"),
+        ("pour l'ocaliser le point", "pour localiser le point"),
+        ("l'orqu'on divise", "lorsqu'on divise"),
+        ("lorsque on multiplie", "lorsqu'on multiplie"),
+        ("lorque ils ont la méme distance", "lorsqu'ils ont la même distance"),
+        ("lorsqon fait fair un demi-tour on obtien G", "lorsqu'on fait faire un demi-tour on obtient G"),
+        // homophones, préposition à et accords bidirectionnels
+        ("un article coute 60 euros et il est soldé a 20", "un article coûte 60 euros et il est soldé à 20"),
+        ("la distances a zéro de 5", "la distance à zéro de 5"),
+        ("égale a la moitié", "égale à la moitié"),
+        ("les deux a deux", "les deux à deux"),
+        ("1 grand careaux a pour coté 2", "1 grand carreaux a pour côté 2"),
+        ("dans lordre croisant", "dans l'ordre croissant"),
+        ("dans l'ordre décroisant", "dans l'ordre décroissant"),
+        ("le plus grant est le plus éloigner de zéro", "le plus grand est le plus éloigné de zéro"),
+        ("ont ogmente son salaire", "on augmente son salaire"),
+        ("quel sera sa nouvelle paye", "quelle sera sa nouvelle paye"),
+        ("les point suivant", "les points suivants"),
+        ("l'axe horizontale", "l'axe horizontal"),
+        ("les diagonal du losange", "les diagonales du losange"),
+        ("les resultats obtenus sons des nombres entier", "les résultats obtenus sont des nombres entiers"),
+        ("la mêmes façons", "la même façon"),
+        ("l'autres est positif", "l'autre est positif"),
+        ("au côté oppose", "au côté opposé"),
+        ("un demie tour", "un demi tour"),
+        // exemples supplémentaires de dictées DYS et CultureDys
+        ("L'enfant ce mais à tramber.", "L'enfant se met à trembler."),
+        ("Le monstre à quomensé à travailler et javait du mal.", "Le monstre a commencé à travailler et j'avais du mal."),
+        ("tu ira au lit san manger.", "tu iras au lit sans manger."),
+        ("Ma soeur a oublié son parapli mais la plui", "Ma sœur a oublié son parapluie mais la pluie"),
+        ("cecer de trembler.", "cesser de trembler."),
+        ("Eureussement les petits nains qui le servent", "Heureusement les petits nains qui le servent"),
+        ("dans la canpagne, à ses socupation.", "dans la campagne, à ses occupations."),
+        ("3 côté egaux", "3 côtés égaux"),
+        ("3 engles", "3 angles"),
+        ("Un trianges est une figure plane fermé.", "Un triangle est une figure plane fermée."),
+        ("un saque", "un sac"),
+        ("un styleau", "un stylo"),
+        ("une phaute", "une faute"),
+        ("un boukain", "un bouquin"),
+        ("la farmacy", "la pharmacie"),
+        ("un kalandrié", "un calendrier"),
+        ("c'est tipic", "c'est typique"),
+        ("Jetai chez moua quan je me sui souvenu qon éter mercrdi.", "J'étais chez moi quand je me suis souvenu qu'on était mercredi."),
+        ("Cétai l'heure du gouter alor jai couru dan la cuisine pour me fair amanger.", "C'était l'heure du goûter alors j'ai couru dans la cuisine pour me faire à manger."),
+        ("ils nous obligent a utilisé des stratégies contraignantes.", "ils nous obligent à utiliser des stratégies contraignantes."),
+        ("dans certains exercice on s'est fixer un objectif.", "dans certains exercices on s'est fixé un objectif."),
+        ("ses parents on fait la demande", "ses parents ont fait la demande"),
+    ];
+    for (entree, voulu) in cas {
+        let got = tape(entree);
+        assert_eq!(got, voulu, "entrée : {entree}");
+    }
+    // contrôles : aucune fausse alerte
+    for juste in [
+        "on donne deux nombres opposés",
+        "le côté opposé au sommet",
+        "les droites parallèles et sécantes",
+        "l'axe horizontal et l'axe vertical",
+        "les abscisses et les ordonnées",
+        "il a obtenu deux nombres décimaux",
+        "elle a fait un demi-tour",
+    ] {
+        assert_eq!(tape(juste), juste, "contrôle abîmé : {juste}");
+    }
+}
